@@ -1188,9 +1188,11 @@ public class CapacitorWifiPlugin extends Plugin {
     private String getConnectedSsid(@Nullable Network network, int generation) {
         try {
             String callbackRawSsid = null;
-            synchronized (ssidCaptureLock) {
-                if (networkCallbackCapturedSsidGeneration == generation) {
-                    callbackRawSsid = networkCallbackCapturedSsid;
+            if (isModernConnectNetworkAvailable(generation, network)) {
+                synchronized (ssidCaptureLock) {
+                    if (networkCallbackCapturedSsidGeneration == generation) {
+                        callbackRawSsid = networkCallbackCapturedSsid;
+                    }
                 }
             }
 
@@ -1498,6 +1500,12 @@ public class CapacitorWifiPlugin extends Plugin {
             synchronized (modernConnectNetworkLock) {
                 if (modernConnectNetwork != null && modernConnectNetwork.equals(network)) {
                     modernConnectNetworkLive = false;
+                }
+            }
+            synchronized (ssidCaptureLock) {
+                if (networkCallbackCapturedSsidGeneration == generation) {
+                    networkCallbackCapturedSsidGeneration = -1;
+                    networkCallbackCapturedSsid = null;
                 }
             }
         }
