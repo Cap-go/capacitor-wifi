@@ -83,8 +83,17 @@ public class CapacitorWifiPlugin extends Plugin {
     private String pendingConnectSsid;
     private Boolean pendingAutoRouteTraffic;
 
+    private final Object ssidCaptureLock = new Object();
+    private final Object modernConnectNetworkLock = new Object();
+    private int networkCallbackCapturedSsidGeneration = -1;
+
     @Nullable
-    private volatile String networkCallbackCapturedSsid;
+    private String networkCallbackCapturedSsid;
+
+    private boolean modernConnectNetworkLive;
+
+    @Nullable
+    private Network modernConnectNetwork;
 
     // Lock for thread-safe access to boundNetwork
 
@@ -1107,7 +1116,14 @@ public class CapacitorWifiPlugin extends Plugin {
         }
         clearConnectTimeout();
         clearSsidVerification();
-        networkCallbackCapturedSsid = null;
+        synchronized (ssidCaptureLock) {
+            networkCallbackCapturedSsidGeneration = -1;
+            networkCallbackCapturedSsid = null;
+        }
+        synchronized (modernConnectNetworkLock) {
+            modernConnectNetworkLive = false;
+            modernConnectNetwork = null;
+        }
         removeLocalOnlyFailureListener();
 
         connectTimeoutRunnable = () ->
@@ -1142,7 +1158,7 @@ public class CapacitorWifiPlugin extends Plugin {
                     }
                 }
 
-                if (ssidMatches(expectedSsid, network)) {
+                if (ssidMatches(expectedSsid, network, generation)) {
                     completeConnectSuccess(generation, network, keepCallbackOnSuccess);
                     return;
                 }
@@ -1153,15 +1169,31 @@ public class CapacitorWifiPlugin extends Plugin {
         connectHandler.post(ssidVerifyRunnable);
     }
 
-    private boolean ssidMatches(String expectedSsid, @Nullable Network network) {
-        String current = getConnectedSsid(network);
-        boolean specifierMatchedNetwork = network != null;
+    private boolean ssidMatches(String expectedSsid, @Nullable Network network, int generation) {
+        String current = getConnectedSsid(network, generation);
+        boolean specifierMatchedNetwork = isModernConnectNetworkAvailable(generation, network);
         return WifiSsidHelper.ssidMatches(expectedSsid, current, specifierMatchedNetwork);
     }
 
+    private boolean isModernConnectNetworkAvailable(int generation, @Nullable Network network) {
+        if (network == null || !isCurrentConnectAttempt(generation)) {
+            return false;
+        }
+        synchronized (modernConnectNetworkLock) {
+            return modernConnectNetworkLive && network.equals(modernConnectNetwork);
+        }
+    }
+
     @Nullable
-    private String getConnectedSsid(@Nullable Network network) {
+    private String getConnectedSsid(@Nullable Network network, int generation) {
         try {
+            String callbackRawSsid = null;
+            synchronized (ssidCaptureLock) {
+                if (networkCallbackCapturedSsidGeneration == generation) {
+                    callbackRawSsid = networkCallbackCapturedSsid;
+                }
+            }
+
             String transportRawSsid = null;
             if (network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 NetworkCapabilities capabilities = connectivityManager.getNetworkCapabilities(network);
@@ -1179,7 +1211,7 @@ public class CapacitorWifiPlugin extends Plugin {
                 wifiManagerRawSsid = wifiInfo.getSSID();
             }
 
-            return WifiSsidHelper.resolveConnectedSsid(networkCallbackCapturedSsid, transportRawSsid, wifiManagerRawSsid);
+            return WifiSsidHelper.resolveConnectedSsid(callbackRawSsid, transportRawSsid, wifiManagerRawSsid);
         } catch (Exception e) {
             android.util.Log.e("CapacitorWifi", "Failed to read connected SSID: " + e.getMessage());
         }
@@ -1402,7 +1434,14 @@ public class CapacitorWifiPlugin extends Plugin {
             TransportInfo transportInfo = capabilities.getTransportInfo();
             if (transportInfo instanceof WifiInfo) {
                 String rawSsid = ((WifiInfo) transportInfo).getSSID();
-                if (WifiSsidHelper.normalizeSsid(rawSsid) != null) {
+                if (WifiSsidHelper.normalizeSsid(rawSsid) == null) {
+                    return;
+                }
+                synchronized (ssidCaptureLock) {
+                    if (!isCurrentConnectAttempt(generation)) {
+                        return;
+                    }
+                    networkCallbackCapturedSsidGeneration = generation;
                     networkCallbackCapturedSsid = rawSsid;
                 }
             }
@@ -1425,6 +1464,11 @@ public class CapacitorWifiPlugin extends Plugin {
                 return;
             }
 
+            synchronized (modernConnectNetworkLock) {
+                modernConnectNetwork = network;
+                modernConnectNetworkLive = true;
+            }
+
             if (autoRouteTraffic != null && autoRouteTraffic) {
                 try {
                     synchronized (boundNetworkLock) {
@@ -1443,6 +1487,19 @@ public class CapacitorWifiPlugin extends Plugin {
             }
 
             startSsidVerification(generation, network, expectedSsid, true);
+        }
+
+        @Override
+        public void onLost(@NonNull Network network) {
+            super.onLost(network);
+            if (!isCurrentConnectAttempt(generation)) {
+                return;
+            }
+            synchronized (modernConnectNetworkLock) {
+                if (modernConnectNetwork != null && modernConnectNetwork.equals(network)) {
+                    modernConnectNetworkLive = false;
+                }
+            }
         }
 
         @Override
