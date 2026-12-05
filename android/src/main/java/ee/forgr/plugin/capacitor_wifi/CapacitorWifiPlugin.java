@@ -83,6 +83,18 @@ public class CapacitorWifiPlugin extends Plugin {
     private String pendingConnectSsid;
     private Boolean pendingAutoRouteTraffic;
 
+    private final Object ssidCaptureLock = new Object();
+    private final Object modernConnectNetworkLock = new Object();
+    private int networkCallbackCapturedSsidGeneration = -1;
+
+    @Nullable
+    private String networkCallbackCapturedSsid;
+
+    private boolean modernConnectNetworkLive;
+
+    @Nullable
+    private Network modernConnectNetwork;
+
     // Lock for thread-safe access to boundNetwork
 
     @Override
@@ -349,58 +361,17 @@ public class CapacitorWifiPlugin extends Plugin {
                 registerLocalOnlyFailureListener(generation, specifier);
             }
 
-            networkCallback = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(@NonNull Network network) {
-                    super.onAvailable(network);
-
-                    if (!isCurrentConnectAttempt(generation)) {
-                        return;
-                    }
-
-                    // Bind process to network if autoRouteTraffic is enabled
-                    if (autoRouteTraffic != null && autoRouteTraffic) {
-                        try {
-                            synchronized (boundNetworkLock) {
-                                // Unbind from previous network if any
-                                if (boundNetwork != null) {
-                                    connectivityManager.bindProcessToNetwork(null);
-                                }
-
-                                // Bind to the new network
-                                boolean bound = connectivityManager.bindProcessToNetwork(network);
-                                if (bound) {
-                                    boundNetwork = network;
-                                }
-                            }
-                        } catch (Exception e) {
-                            // Log error but don't fail the connection
-                            android.util.Log.e("CapacitorWifi", "Failed to bind process to network: " + e.getMessage());
-                        }
-                    }
-
-                    startSsidVerification(generation, network, ssid, true);
-                }
-
-                @Override
-                public void onUnavailable() {
-                    super.onUnavailable();
-                    // onUnavailable has no reliable detailed reason.
-                    // On API 34+ local-only connects, prefer LocalOnlyConnectionFailureListener.
-                    if (localOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        return;
-                    }
-                    completeConnectFailure(
-                        generation,
-                        "CONNECTION_FAILED",
-                        "Failed to connect to network.",
-                        "association",
-                        null,
-                        null,
-                        true
-                    );
-                }
-            };
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                networkCallback = new ConnectNetworkCallback(
+                    generation,
+                    ssid,
+                    autoRouteTraffic,
+                    localOnly,
+                    ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+                );
+            } else {
+                networkCallback = new ConnectNetworkCallback(generation, ssid, autoRouteTraffic, localOnly);
+            }
 
             connectivityManager.requestNetwork(request, networkCallback);
         } catch (SecurityException e) {
@@ -1145,6 +1116,14 @@ public class CapacitorWifiPlugin extends Plugin {
         }
         clearConnectTimeout();
         clearSsidVerification();
+        synchronized (ssidCaptureLock) {
+            networkCallbackCapturedSsidGeneration = -1;
+            networkCallbackCapturedSsid = null;
+        }
+        synchronized (modernConnectNetworkLock) {
+            modernConnectNetworkLive = false;
+            modernConnectNetwork = null;
+        }
         removeLocalOnlyFailureListener();
 
         connectTimeoutRunnable = () ->
@@ -1179,7 +1158,7 @@ public class CapacitorWifiPlugin extends Plugin {
                     }
                 }
 
-                if (ssidMatches(expectedSsid, network)) {
+                if (ssidMatches(expectedSsid, network, generation)) {
                     completeConnectSuccess(generation, network, keepCallbackOnSuccess);
                     return;
                 }
@@ -1190,46 +1169,55 @@ public class CapacitorWifiPlugin extends Plugin {
         connectHandler.post(ssidVerifyRunnable);
     }
 
-    private boolean ssidMatches(String expectedSsid, @Nullable Network network) {
-        String current = getConnectedSsid(network);
-        if (current == null) {
+    private boolean ssidMatches(String expectedSsid, @Nullable Network network, int generation) {
+        String current = getConnectedSsid(network, generation);
+        boolean specifierMatchedNetwork = isModernConnectNetworkAvailable(generation, network);
+        return WifiSsidHelper.ssidMatches(expectedSsid, current, specifierMatchedNetwork);
+    }
+
+    private boolean isModernConnectNetworkAvailable(int generation, @Nullable Network network) {
+        if (network == null || !isCurrentConnectAttempt(generation)) {
             return false;
         }
-        return expectedSsid.equals(current);
+        synchronized (modernConnectNetworkLock) {
+            return modernConnectNetworkLive && network.equals(modernConnectNetwork);
+        }
     }
 
     @Nullable
-    private String getConnectedSsid(@Nullable Network network) {
+    private String getConnectedSsid(@Nullable Network network, int generation) {
         try {
+            String callbackRawSsid = null;
+            if (isModernConnectNetworkAvailable(generation, network)) {
+                synchronized (ssidCaptureLock) {
+                    if (networkCallbackCapturedSsidGeneration == generation) {
+                        callbackRawSsid = networkCallbackCapturedSsid;
+                    }
+                }
+            }
+
+            String transportRawSsid = null;
             if (network != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 NetworkCapabilities capabilities = connectivityManager.getNetworkCapabilities(network);
                 if (capabilities != null) {
                     TransportInfo transportInfo = capabilities.getTransportInfo();
                     if (transportInfo instanceof WifiInfo) {
-                        return normalizeSsid(((WifiInfo) transportInfo).getSSID());
+                        transportRawSsid = ((WifiInfo) transportInfo).getSSID();
                     }
                 }
             }
 
+            String wifiManagerRawSsid = null;
             WifiInfo wifiInfo = wifiManager.getConnectionInfo();
             if (wifiInfo != null) {
-                return normalizeSsid(wifiInfo.getSSID());
+                wifiManagerRawSsid = wifiInfo.getSSID();
             }
+
+            return WifiSsidHelper.resolveConnectedSsid(callbackRawSsid, transportRawSsid, wifiManagerRawSsid);
         } catch (Exception e) {
             android.util.Log.e("CapacitorWifi", "Failed to read connected SSID: " + e.getMessage());
         }
         return null;
-    }
-
-    @Nullable
-    private String normalizeSsid(@Nullable String ssid) {
-        if (ssid == null || ssid.isEmpty() || "<unknown ssid>".equalsIgnoreCase(ssid)) {
-            return null;
-        }
-        if (ssid.startsWith("\"") && ssid.endsWith("\"") && ssid.length() >= 2) {
-            return ssid.substring(1, ssid.length() - 1);
-        }
-        return ssid;
     }
 
     @RequiresApi(api = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -1414,6 +1402,121 @@ public class CapacitorWifiPlugin extends Plugin {
                 // already removed
             }
             localOnlyFailureListener = null;
+        }
+    }
+
+    private final class ConnectNetworkCallback extends ConnectivityManager.NetworkCallback {
+
+        private final int generation;
+        private final String expectedSsid;
+        private final Boolean autoRouteTraffic;
+        private final boolean localOnly;
+
+        private ConnectNetworkCallback(int generation, String expectedSsid, Boolean autoRouteTraffic, boolean localOnly) {
+            super();
+            this.generation = generation;
+            this.expectedSsid = expectedSsid;
+            this.autoRouteTraffic = autoRouteTraffic;
+            this.localOnly = localOnly;
+        }
+
+        @RequiresApi(api = Build.VERSION_CODES.S)
+        private ConnectNetworkCallback(int generation, String expectedSsid, Boolean autoRouteTraffic, boolean localOnly, int flags) {
+            super(flags);
+            this.generation = generation;
+            this.expectedSsid = expectedSsid;
+            this.autoRouteTraffic = autoRouteTraffic;
+            this.localOnly = localOnly;
+        }
+
+        private void captureSsidFromCapabilities(@Nullable NetworkCapabilities capabilities) {
+            if (capabilities == null) {
+                return;
+            }
+            TransportInfo transportInfo = capabilities.getTransportInfo();
+            if (transportInfo instanceof WifiInfo) {
+                String rawSsid = ((WifiInfo) transportInfo).getSSID();
+                if (WifiSsidHelper.normalizeSsid(rawSsid) == null) {
+                    return;
+                }
+                synchronized (ssidCaptureLock) {
+                    if (!isCurrentConnectAttempt(generation)) {
+                        return;
+                    }
+                    networkCallbackCapturedSsidGeneration = generation;
+                    networkCallbackCapturedSsid = rawSsid;
+                }
+            }
+        }
+
+        @Override
+        public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
+            super.onCapabilitiesChanged(network, networkCapabilities);
+            if (!isCurrentConnectAttempt(generation)) {
+                return;
+            }
+            captureSsidFromCapabilities(networkCapabilities);
+        }
+
+        @Override
+        public void onAvailable(@NonNull Network network) {
+            super.onAvailable(network);
+
+            if (!isCurrentConnectAttempt(generation)) {
+                return;
+            }
+
+            synchronized (modernConnectNetworkLock) {
+                modernConnectNetwork = network;
+                modernConnectNetworkLive = true;
+            }
+
+            if (autoRouteTraffic != null && autoRouteTraffic) {
+                try {
+                    synchronized (boundNetworkLock) {
+                        if (boundNetwork != null) {
+                            connectivityManager.bindProcessToNetwork(null);
+                        }
+
+                        boolean bound = connectivityManager.bindProcessToNetwork(network);
+                        if (bound) {
+                            boundNetwork = network;
+                        }
+                    }
+                } catch (Exception e) {
+                    android.util.Log.e("CapacitorWifi", "Failed to bind process to network: " + e.getMessage());
+                }
+            }
+
+            startSsidVerification(generation, network, expectedSsid, true);
+        }
+
+        @Override
+        public void onLost(@NonNull Network network) {
+            super.onLost(network);
+            if (!isCurrentConnectAttempt(generation)) {
+                return;
+            }
+            synchronized (modernConnectNetworkLock) {
+                if (modernConnectNetwork != null && modernConnectNetwork.equals(network)) {
+                    modernConnectNetworkLive = false;
+                }
+            }
+            synchronized (ssidCaptureLock) {
+                if (networkCallbackCapturedSsidGeneration == generation) {
+                    networkCallbackCapturedSsidGeneration = -1;
+                    networkCallbackCapturedSsid = null;
+                }
+            }
+        }
+
+        @Override
+        public void onUnavailable() {
+            super.onUnavailable();
+            if (localOnly && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                return;
+            }
+            completeConnectFailure(generation, "CONNECTION_FAILED", "Failed to connect to network.", "association", null, null, true);
         }
     }
 }
