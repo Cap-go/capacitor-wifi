@@ -1401,9 +1401,9 @@ public class CapacitorWifiPlugin extends Plugin {
             }
             TransportInfo transportInfo = capabilities.getTransportInfo();
             if (transportInfo instanceof WifiInfo) {
-                String normalized = WifiSsidHelper.normalizeSsid(((WifiInfo) transportInfo).getSSID());
-                if (normalized != null) {
-                    networkCallbackCapturedSsid = normalized;
+                String rawSsid = ((WifiInfo) transportInfo).getSSID();
+                if (WifiSsidHelper.normalizeSsid(rawSsid) != null) {
+                    networkCallbackCapturedSsid = rawSsid;
                 }
             }
         }
