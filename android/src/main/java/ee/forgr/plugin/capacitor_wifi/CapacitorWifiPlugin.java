@@ -51,10 +51,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 @CapacitorPlugin(
     name = "CapacitorWifi",
     permissions = {
-        @Permission(alias = "location", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION })
+        @Permission(alias = "location", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }),
+        @Permission(alias = "localNetwork", strings = { CapacitorWifiPlugin.PERMISSION_ACCESS_LOCAL_NETWORK })
     }
 )
 public class CapacitorWifiPlugin extends Plugin {
+
+    static final String PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
+
+    private static final int LOCAL_NETWORK_PERMISSION_MIN_SDK = 37;
 
     private final String pluginVersion = "9.0.1";
 
@@ -101,6 +106,18 @@ public class CapacitorWifiPlugin extends Plugin {
     public void load() {
         wifiManager = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         connectivityManager = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+    }
+
+    @Override
+    public PermissionState getPermissionState(String alias) {
+        if ("localNetwork".equals(alias) && Build.VERSION.SDK_INT < LOCAL_NETWORK_PERMISSION_MIN_SDK) {
+            return PermissionState.GRANTED;
+        }
+        return super.getPermissionState(alias);
+    }
+
+    private boolean requiresLocalNetworkPermissionForAutoRoute() {
+        return Build.VERSION.SDK_INT >= LOCAL_NETWORK_PERMISSION_MIN_SDK;
     }
 
     @PluginMethod
@@ -316,6 +333,15 @@ public class CapacitorWifiPlugin extends Plugin {
 
         if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
             rejectConnectAndClear(call, "INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
+            return;
+        }
+
+        if (
+            Boolean.TRUE.equals(autoRouteTraffic) &&
+            requiresLocalNetworkPermissionForAutoRoute() &&
+            getPermissionState("localNetwork") != PermissionState.GRANTED
+        ) {
+            requestPermissionForAlias("localNetwork", call, "connectModernAfterLocalNetworkCallback");
             return;
         }
 
@@ -989,6 +1015,20 @@ public class CapacitorWifiPlugin extends Plugin {
         } else {
             rejectConnectAndClear(call, "PERMISSION_DENIED", "Location permission is required.", "permission");
         }
+    }
+
+    @PermissionCallback
+    private void connectModernAfterLocalNetworkCallback(PluginCall call) {
+        if (getPermissionState("localNetwork") != PermissionState.GRANTED) {
+            rejectConnectAndClear(
+                call,
+                "PERMISSION_DENIED",
+                "Local network permission is required for autoRouteTraffic on Android 17+.",
+                "permission"
+            );
+            return;
+        }
+        connectModern(call);
     }
 
     @PermissionCallback

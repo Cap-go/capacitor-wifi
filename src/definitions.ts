@@ -31,6 +31,8 @@ export interface CapacitorWifiPlugin {
    * Connect to a Wi-Fi network.
    * On Android, this creates a temporary connection that doesn't route traffic through the network by default.
    * Set autoRouteTraffic to true to bind app traffic to the connected network (useful for local/device-hosted APs).
+   * On Android 17 (API 37) and later, apps targeting API 37+ also need the `localNetwork` runtime permission
+   * (`ACCESS_LOCAL_NETWORK`, NEARBY_DEVICES group) for WebView and other local LAN traffic after connecting.
    * For a persistent connection on Android, use addNetwork() instead.
    * On iOS, this creates a persistent connection by default.
    * Set `joinOnce` to `true` on iOS for a temporary connection that is removed when the app quits, sleeps, or stays in the background for more than 15 seconds.
@@ -60,7 +62,7 @@ export interface CapacitorWifiPlugin {
    *       // Ask the user to enable Wi-Fi
    *       break;
    *     case WifiConnectionErrorCode.PERMISSION_DENIED:
-   *       // Request the required permission
+   *       // Request location and, on Android 17+, localNetwork when using autoRouteTraffic
    *       break;
    *     default:
    *       // Generic connection error
@@ -205,8 +207,10 @@ export interface CapacitorWifiPlugin {
   startScan(): Promise<void>;
 
   /**
-   * Check the current permission status for location access.
+   * Check permission status for Wi-Fi related runtime permissions.
    * Location permission is required for Wi-Fi operations on both platforms.
+   * On Android 17 (API 37)+, `localNetwork` reflects `ACCESS_LOCAL_NETWORK` (granted on older Android API levels).
+   * On iOS and web, `localNetwork` is always `granted` (not applicable).
    *
    * @returns Promise that resolves with the permission status
    * @throws Error if checking permissions fails
@@ -215,13 +219,15 @@ export interface CapacitorWifiPlugin {
    * ```typescript
    * const status = await CapacitorWifi.checkPermissions();
    * console.log('Location permission:', status.location);
+   * console.log('Local network permission:', status.localNetwork);
    * ```
    */
   checkPermissions(): Promise<PermissionStatus>;
 
   /**
-   * Request location permissions from the user.
+   * Request Wi-Fi related runtime permissions from the user.
    * Location permission is required for Wi-Fi operations on both platforms.
+   * On Android 17 (API 37)+, request `localNetwork` before `connect({ autoRouteTraffic: true })` to local APs.
    *
    * @param options - Optional permission request options
    * @returns Promise that resolves with the updated permission status
@@ -229,9 +235,11 @@ export interface CapacitorWifiPlugin {
    * @since 7.0.0
    * @example
    * ```typescript
-   * const status = await CapacitorWifi.requestPermissions();
-   * if (status.location === 'granted') {
-   *   console.log('Permission granted');
+   * const status = await CapacitorWifi.requestPermissions({
+   *   permissions: ['location', 'localNetwork'],
+   * });
+   * if (status.location === 'granted' && status.localNetwork === 'granted') {
+   *   console.log('Permissions granted');
    * }
    * ```
    */
@@ -408,6 +416,7 @@ export interface ConnectOptions {
    * Whether to automatically route app traffic through the connected Wi-Fi network (Android only)
    * When enabled, it binds the app process to the connected network using ConnectivityManager.bindProcessToNetwork()
    * This is useful for connecting to local/device-hosted APs (e.g., ESP32, IoT devices) that don't have internet access.
+   * On Android 17 (API 37)+ with `targetSdkVersion` 37+, also requires `localNetwork` permission for LAN HTTP/WebSocket traffic.
    *
    * @since 7.0.0
    * @default false
@@ -745,6 +754,14 @@ export interface PermissionStatus {
    * @since 7.0.0
    */
   location: PermissionState;
+
+  /**
+   * Local network permission state (Android `ACCESS_LOCAL_NETWORK` on API 37+).
+   * Always `granted` on Android API levels below 37, iOS, and web.
+   *
+   * @since 9.0.2
+   */
+  localNetwork: PermissionState;
 }
 
 /**
@@ -765,7 +782,7 @@ export interface RequestPermissionsOptions {
    *
    * @since 7.0.0
    */
-  permissions?: 'location'[];
+  permissions?: ('location' | 'localNetwork')[];
 }
 
 /**

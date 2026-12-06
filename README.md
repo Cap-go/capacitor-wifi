@@ -34,7 +34,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 - **Current network**: `getSsid()`, `getIpAddress()` and `getWifiInfo()`.
 - **Scanning on Android**: `startScan()`, `getAvailableNetworks()`, `getRssi()` and the `networksScanned` event.
 - **Saved networks and sharing**: `isNetworkSaved()` and `shareNetwork()`.
-- **Permissions**: location permission helpers. On Android, scans, SSID, RSSI and `getWifiInfo()` need location permission.
+- **Permissions**: `location` and `localNetwork` permission helpers. On Android, scans, SSID, RSSI and `getWifiInfo()` need location permission. On Android 17 (API 37)+, local LAN traffic after `connect({ autoRouteTraffic: true })` needs `localNetwork` (`ACCESS_LOCAL_NETWORK`).
 - **Platforms**: iOS and Android. iOS uses NetworkExtension hotspot configuration, so some calls are Android only. Not available on web.
 
 ## Why Capacitor WiFi?
@@ -102,7 +102,7 @@ npx cap sync
 ## Requirements
 
 - **iOS**: Requires location permission (`NSLocationWhenInUseUsageDescription` in Info.plist) to access WiFi information. Uses NetworkExtension framework.
-- **Android**: Requires location permissions. Network scanning and RSSI available on Android only. Android 10+ uses system dialogs for adding networks.
+- **Android**: Requires location permissions. On Android 17 (API 37)+ apps targeting API 37+, request `localNetwork` (`android.permission.ACCESS_LOCAL_NETWORK`, NEARBY_DEVICES group) for local LAN access (for example WebView to a device AP at `192.168.x.x` after `connect({ autoRouteTraffic: true })`). The plugin merges `ACCESS_LOCAL_NETWORK` into the app manifest. Network scanning and RSSI available on Android only. Android 10+ uses system dialogs for adding networks.
 
 ## API
 
@@ -164,6 +164,8 @@ connect(options: ConnectOptions) => Promise<void>
 Connect to a Wi-Fi network.
 On Android, this creates a temporary connection that doesn't route traffic through the network by default.
 Set autoRouteTraffic to true to bind app traffic to the connected network (useful for local/device-hosted APs).
+On Android 17 (API 37) and later, apps targeting API 37+ also need the `localNetwork` runtime permission
+(`ACCESS_LOCAL_NETWORK`, NEARBY_DEVICES group) for WebView and other local LAN traffic after connecting.
 For a persistent connection on Android, use addNetwork() instead.
 On iOS, this creates a persistent connection by default.
 Set `joinOnce` to `true` on iOS for a temporary connection that is removed when the app quits, sleeps, or stays in the background for more than 15 seconds.
@@ -321,8 +323,10 @@ Note: May fail due to system throttling or hardware issues.
 checkPermissions() => Promise<PermissionStatus>
 ```
 
-Check the current permission status for location access.
+Check permission status for Wi-Fi related runtime permissions.
 Location permission is required for Wi-Fi operations on both platforms.
+On Android 17 (API 37)+, `localNetwork` reflects `ACCESS_LOCAL_NETWORK` (granted on older Android API levels).
+On iOS and web, `localNetwork` is always `granted` (not applicable).
 
 **Returns:** <code>Promise&lt;<a href="#permissionstatus">PermissionStatus</a>&gt;</code>
 
@@ -337,8 +341,9 @@ Location permission is required for Wi-Fi operations on both platforms.
 requestPermissions(options?: RequestPermissionsOptions | undefined) => Promise<PermissionStatus>
 ```
 
-Request location permissions from the user.
+Request Wi-Fi related runtime permissions from the user.
 Location permission is required for Wi-Fi operations on both platforms.
+On Android 17 (API 37)+, request `localNetwork` before `connect({ autoRouteTraffic: true })` to local APs.
 
 | Param         | Type                                                                            | Description                           |
 | ------------- | ------------------------------------------------------------------------------- | ------------------------------------- |
@@ -470,14 +475,14 @@ Options for adding a network
 
 Options for connecting to a network
 
-| Prop                   | Type                 | Description                                                                                                                                                                                                                                                                                                                         | Default            | Since |
-| ---------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----- |
-| **`ssid`**             | <code>string</code>  | The SSID of the network to connect to                                                                                                                                                                                                                                                                                               |                    | 7.0.0 |
-| **`password`**         | <code>string</code>  | The password for the network (optional for open networks)                                                                                                                                                                                                                                                                           |                    | 7.0.0 |
-| **`isHiddenSsid`**     | <code>boolean</code> | Whether the network is hidden (Android only)                                                                                                                                                                                                                                                                                        | <code>false</code> | 7.0.0 |
-| **`autoRouteTraffic`** | <code>boolean</code> | Whether to automatically route app traffic through the connected Wi-Fi network (Android only) When enabled, it binds the app process to the connected network using ConnectivityManager.bindProcessToNetwork() This is useful for connecting to local/device-hosted APs (e.g., ESP32, IoT devices) that don't have internet access. | <code>false</code> | 7.0.0 |
-| **`timeoutMs`**        | <code>number</code>  | Maximum time in milliseconds to wait for confirmation that the device is associated with the requested SSID before rejecting with `CONNECTION_TIMEOUT`. Must be a positive number when provided.                                                                                                                                    | <code>30000</code> | 8.5.0 |
-| **`joinOnce`**         | <code>boolean</code> | Whether the iOS hotspot configuration should be removed after the app quits, the device sleeps, or the app stays in the background for more than 15 seconds (iOS only). Maps to `NEHotspotConfiguration.joinOnce`.                                                                                                                  | <code>false</code> | 8.6.0 |
+| Prop                   | Type                 | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Default            | Since |
+| ---------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----- |
+| **`ssid`**             | <code>string</code>  | The SSID of the network to connect to                                                                                                                                                                                                                                                                                                                                                                                                                            |                    | 7.0.0 |
+| **`password`**         | <code>string</code>  | The password for the network (optional for open networks)                                                                                                                                                                                                                                                                                                                                                                                                        |                    | 7.0.0 |
+| **`isHiddenSsid`**     | <code>boolean</code> | Whether the network is hidden (Android only)                                                                                                                                                                                                                                                                                                                                                                                                                     | <code>false</code> | 7.0.0 |
+| **`autoRouteTraffic`** | <code>boolean</code> | Whether to automatically route app traffic through the connected Wi-Fi network (Android only) When enabled, it binds the app process to the connected network using ConnectivityManager.bindProcessToNetwork() This is useful for connecting to local/device-hosted APs (e.g., ESP32, IoT devices) that don't have internet access. On Android 17 (API 37)+ with `targetSdkVersion` 37+, also requires `localNetwork` permission for LAN HTTP/WebSocket traffic. | <code>false</code> | 7.0.0 |
+| **`timeoutMs`**        | <code>number</code>  | Maximum time in milliseconds to wait for confirmation that the device is associated with the requested SSID before rejecting with `CONNECTION_TIMEOUT`. Must be a positive number when provided.                                                                                                                                                                                                                                                                 | <code>30000</code> | 8.5.0 |
+| **`joinOnce`**         | <code>boolean</code> | Whether the iOS hotspot configuration should be removed after the app quits, the device sleeps, or the app stays in the background for more than 15 seconds (iOS only). Maps to `NEHotspotConfiguration.joinOnce`.                                                                                                                                                                                                                                               | <code>false</code> | 8.6.0 |
 
 
 #### DisconnectOptions
@@ -563,18 +568,19 @@ Result from isEnabled()
 
 Permission status
 
-| Prop           | Type                                                        | Description               | Since |
-| -------------- | ----------------------------------------------------------- | ------------------------- | ----- |
-| **`location`** | <code><a href="#permissionstate">PermissionState</a></code> | Location permission state | 7.0.0 |
+| Prop               | Type                                                        | Description                                                                                                                                | Since |
+| ------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
+| **`location`**     | <code><a href="#permissionstate">PermissionState</a></code> | Location permission state                                                                                                                  | 7.0.0 |
+| **`localNetwork`** | <code><a href="#permissionstate">PermissionState</a></code> | Local network permission state (Android `ACCESS_LOCAL_NETWORK` on API 37+). Always `granted` on Android API levels below 37, iOS, and web. | 9.0.2 |
 
 
 #### RequestPermissionsOptions
 
 Options for requesting permissions
 
-| Prop              | Type                      | Description            | Since |
-| ----------------- | ------------------------- | ---------------------- | ----- |
-| **`permissions`** | <code>'location'[]</code> | Permissions to request | 7.0.0 |
+| Prop              | Type                                          | Description            | Since |
+| ----------------- | --------------------------------------------- | ---------------------- | ----- |
+| **`permissions`** | <code>('location' \| 'localNetwork')[]</code> | Permissions to request | 7.0.0 |
 
 
 #### PluginListenerHandle

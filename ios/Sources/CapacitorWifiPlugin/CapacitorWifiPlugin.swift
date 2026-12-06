@@ -299,14 +299,14 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
 
     @objc override public func checkPermissions(_ call: CAPPluginCall) {
         let status = getLocationPermissionStatus()
-        call.resolve(["location": status])
+        call.resolve(["location": status, "localNetwork": "granted"])
     }
 
     @objc override public func requestPermissions(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             let status = self.getLocationPermissionStatus()
             if status != "prompt" {
-                call.resolve(["location": status])
+                call.resolve(["location": status, "localNetwork": "granted"])
                 return
             }
 
@@ -591,7 +591,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         let pendingCalls = permissionCalls
         permissionCalls.removeAll()
         for pendingCall in pendingCalls {
-            pendingCall.resolve(["location": status])
+            pendingCall.resolve(["location": status, "localNetwork": "granted"])
         }
     }
 }
