@@ -16,6 +16,7 @@ test('Android plugin registers localNetwork permission alias', () => {
   assert.match(java, /alias = "localNetwork"/);
   assert.match(java, /PERMISSION_ACCESS_LOCAL_NETWORK = "android\.permission\.ACCESS_LOCAL_NETWORK"/);
   assert.match(java, /LOCAL_NETWORK_PERMISSION_MIN_SDK = 37/);
+  assert.match(java, /invalidateStaleConnectMonitoring/);
 });
 
 test('plugin AndroidManifest declares ACCESS_LOCAL_NETWORK', () => {

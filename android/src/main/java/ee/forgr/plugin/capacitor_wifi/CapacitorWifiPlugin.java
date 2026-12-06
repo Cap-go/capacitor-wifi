@@ -459,6 +459,9 @@ public class CapacitorWifiPlugin extends Plugin {
             requiresLocalNetworkPermissionForAutoRoute() &&
             getPermissionState("localNetwork") != PermissionState.GRANTED
         ) {
+            // Prior connect() may still hold a live NetworkCallback with the same generation; only
+            // the permission result may start the new network request for this reserved call.
+            invalidateStaleConnectMonitoring();
             final int permissionEpoch = localNetworkPermissionEpoch.get();
             synchronized (connectLock) {
                 localNetworkPermissionEpochByCallId.put(call.getCallbackId(), permissionEpoch);
@@ -1232,6 +1235,28 @@ public class CapacitorWifiPlugin extends Plugin {
                 connectivityManager.unregisterNetworkCallback(networkCallback);
             } catch (Exception e) {
                 // Callback not registered
+            }
+            networkCallback = null;
+        }
+    }
+
+    private void invalidateStaleConnectMonitoring() {
+        connectGeneration.incrementAndGet();
+        clearSsidVerification();
+        synchronized (ssidCaptureLock) {
+            networkCallbackCapturedSsidGeneration = -1;
+            networkCallbackCapturedSsid = null;
+        }
+        synchronized (modernConnectNetworkLock) {
+            modernConnectNetworkLive = false;
+            modernConnectNetwork = null;
+        }
+        removeLocalOnlyFailureListener();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {
+                // already unregistered
             }
             networkCallback = null;
         }
