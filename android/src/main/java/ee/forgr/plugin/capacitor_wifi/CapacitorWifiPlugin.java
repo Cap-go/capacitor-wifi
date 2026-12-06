@@ -43,10 +43,15 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONException;
 
 @CapacitorPlugin(
     name = "CapacitorWifi",
@@ -100,6 +105,9 @@ public class CapacitorWifiPlugin extends Plugin {
     @Nullable
     private Network modernConnectNetwork;
 
+    private final AtomicInteger localNetworkPermissionEpoch = new AtomicInteger(0);
+    private int pendingLocalNetworkPermissionEpoch = -1;
+
     // Lock for thread-safe access to boundNetwork
 
     @Override
@@ -114,6 +122,115 @@ public class CapacitorWifiPlugin extends Plugin {
             return PermissionState.GRANTED;
         }
         return super.getPermissionState(alias);
+    }
+
+    @Override
+    public Map<String, PermissionState> getPermissionStates() {
+        Map<String, PermissionState> states = new HashMap<>(super.getPermissionStates());
+        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_PERMISSION_MIN_SDK) {
+            states.put("localNetwork", PermissionState.GRANTED);
+        }
+        return states;
+    }
+
+    @PluginMethod
+    @Override
+    public void checkPermissions(PluginCall pluginCall) {
+        Map<String, PermissionState> permissionsResult = getPermissionStates();
+
+        if (permissionsResult.isEmpty()) {
+            pluginCall.resolve();
+        } else {
+            JSObject permissionsResultJSON = new JSObject();
+            for (Map.Entry<String, PermissionState> entry : permissionsResult.entrySet()) {
+                permissionsResultJSON.put(entry.getKey(), entry.getValue());
+            }
+
+            pluginCall.resolve(permissionsResultJSON);
+        }
+    }
+
+    @PluginMethod
+    @Override
+    public void requestPermissions(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_PERMISSION_MIN_SDK) {
+            super.requestPermissions(call);
+            return;
+        }
+        requestPermissionsBelowLocalNetworkMinSdk(call);
+    }
+
+    private void requestPermissionsBelowLocalNetworkMinSdk(PluginCall call) {
+        CapacitorPlugin annotation = getPluginHandle().getPluginAnnotation();
+        String[] permAliases = null;
+        Set<String> autoGrantPerms = new HashSet<>();
+
+        JSArray providedPerms = call.getArray("permissions");
+        List<String> providedPermsList = null;
+
+        if (providedPerms != null) {
+            try {
+                providedPermsList = providedPerms.toList();
+            } catch (JSONException ignored) {
+                // do nothing
+            }
+        }
+
+        Set<String> aliasSet = new HashSet<>();
+        if (providedPermsList == null || providedPermsList.isEmpty()) {
+            for (Permission perm : annotation.permissions()) {
+                if ("localNetwork".equals(perm.alias())) {
+                    continue;
+                }
+                if (perm.strings().length == 0 || (perm.strings().length == 1 && perm.strings()[0].isEmpty())) {
+                    if (!perm.alias().isEmpty()) {
+                        autoGrantPerms.add(perm.alias());
+                    }
+                } else {
+                    aliasSet.add(perm.alias());
+                }
+            }
+
+            permAliases = aliasSet.toArray(new String[0]);
+        } else {
+            for (Permission perm : annotation.permissions()) {
+                if ("localNetwork".equals(perm.alias())) {
+                    continue;
+                }
+                if (providedPermsList.contains(perm.alias())) {
+                    aliasSet.add(perm.alias());
+                }
+            }
+
+            if (aliasSet.isEmpty()) {
+                resolvePermissionStatus(call);
+                return;
+            }
+
+            permAliases = aliasSet.toArray(new String[0]);
+        }
+
+        if (permAliases != null && permAliases.length > 0) {
+            requestPermissionForAliases(permAliases, call, "checkPermissions");
+        } else if (!autoGrantPerms.isEmpty()) {
+            resolvePermissionStatus(call);
+        } else {
+            resolvePermissionStatus(call);
+        }
+    }
+
+    private void resolvePermissionStatus(PluginCall call) {
+        Map<String, PermissionState> permissionsResult = getPermissionStates();
+        if (permissionsResult.isEmpty()) {
+            call.resolve();
+            return;
+        }
+
+        JSObject permissionsResultJSON = new JSObject();
+        for (Map.Entry<String, PermissionState> entry : permissionsResult.entrySet()) {
+            permissionsResultJSON.put(entry.getKey(), entry.getValue());
+        }
+        call.resolve(permissionsResultJSON);
     }
 
     private boolean requiresLocalNetworkPermissionForAutoRoute() {
@@ -341,6 +458,10 @@ public class CapacitorWifiPlugin extends Plugin {
             requiresLocalNetworkPermissionForAutoRoute() &&
             getPermissionState("localNetwork") != PermissionState.GRANTED
         ) {
+            final int permissionEpoch = localNetworkPermissionEpoch.get();
+            synchronized (connectLock) {
+                pendingLocalNetworkPermissionEpoch = permissionEpoch;
+            }
             requestPermissionForAlias("localNetwork", call, "connectModernAfterLocalNetworkCallback");
             return;
         }
@@ -559,6 +680,7 @@ public class CapacitorWifiPlugin extends Plugin {
     @PluginMethod
     public void disconnect(PluginCall call) {
         try {
+            localNetworkPermissionEpoch.incrementAndGet();
             int generation = connectGeneration.get();
             completeConnectFailure(
                 generation,
@@ -1019,6 +1141,15 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @PermissionCallback
     private void connectModernAfterLocalNetworkCallback(PluginCall call) {
+        int permissionEpoch;
+        synchronized (connectLock) {
+            permissionEpoch = pendingLocalNetworkPermissionEpoch;
+            pendingLocalNetworkPermissionEpoch = -1;
+        }
+        if (permissionEpoch != localNetworkPermissionEpoch.get()) {
+            return;
+        }
+
         if (getPermissionState("localNetwork") != PermissionState.GRANTED) {
             rejectConnectAndClear(
                 call,

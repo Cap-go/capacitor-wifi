@@ -4,7 +4,7 @@ import test from 'node:test';
 
 test('PermissionStatus exposes localNetwork', () => {
   const defs = readFileSync('src/definitions.ts', 'utf8');
-  assert.match(defs, /localNetwork: PermissionState/);
+  assert.match(defs, /localNetwork\?: PermissionState/);
   assert.match(defs, /permissions\?: \('location' \| 'localNetwork'\)\[\]/);
 });
 

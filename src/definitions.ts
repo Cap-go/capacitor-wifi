@@ -210,7 +210,7 @@ export interface CapacitorWifiPlugin {
    * Check permission status for Wi-Fi related runtime permissions.
    * Location permission is required for Wi-Fi operations on both platforms.
    * On Android 17 (API 37)+, `localNetwork` reflects `ACCESS_LOCAL_NETWORK` (granted on older Android API levels).
-   * On iOS and web, `localNetwork` is always `granted` (not applicable).
+   * On iOS, `localNetwork` is always `granted` (not applicable). On web, permission methods are not implemented.
    *
    * @returns Promise that resolves with the permission status
    * @throws Error if checking permissions fails
@@ -757,11 +757,11 @@ export interface PermissionStatus {
 
   /**
    * Local network permission state (Android `ACCESS_LOCAL_NETWORK` on API 37+).
-   * Always `granted` on Android API levels below 37, iOS, and web.
+   * Always `granted` on Android API levels below 37 and on iOS. Omitted on web.
    *
    * @since 9.0.2
    */
-  localNetwork: PermissionState;
+  localNetwork?: PermissionState;
 }
 
 /**

@@ -326,7 +326,7 @@ checkPermissions() => Promise<PermissionStatus>
 Check permission status for Wi-Fi related runtime permissions.
 Location permission is required for Wi-Fi operations on both platforms.
 On Android 17 (API 37)+, `localNetwork` reflects `ACCESS_LOCAL_NETWORK` (granted on older Android API levels).
-On iOS and web, `localNetwork` is always `granted` (not applicable).
+On iOS, `localNetwork` is always `granted` (not applicable). On web, permission methods are not implemented.
 
 **Returns:** <code>Promise&lt;<a href="#permissionstatus">PermissionStatus</a>&gt;</code>
 
@@ -568,10 +568,10 @@ Result from isEnabled()
 
 Permission status
 
-| Prop               | Type                                                        | Description                                                                                                                                | Since |
-| ------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----- |
-| **`location`**     | <code><a href="#permissionstate">PermissionState</a></code> | Location permission state                                                                                                                  | 7.0.0 |
-| **`localNetwork`** | <code><a href="#permissionstate">PermissionState</a></code> | Local network permission state (Android `ACCESS_LOCAL_NETWORK` on API 37+). Always `granted` on Android API levels below 37, iOS, and web. | 9.0.2 |
+| Prop               | Type                                                        | Description                                                                                                                                             | Since |
+| ------------------ | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`location`**     | <code><a href="#permissionstate">PermissionState</a></code> | Location permission state                                                                                                                               | 7.0.0 |
+| **`localNetwork`** | <code><a href="#permissionstate">PermissionState</a></code> | Local network permission state (Android `ACCESS_LOCAL_NETWORK` on API 37+). Always `granted` on Android API levels below 37 and on iOS. Omitted on web. | 9.0.2 |
 
 
 #### RequestPermissionsOptions
