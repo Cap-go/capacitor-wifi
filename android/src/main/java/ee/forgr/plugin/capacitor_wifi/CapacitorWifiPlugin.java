@@ -83,7 +83,7 @@ public class CapacitorWifiPlugin extends Plugin {
     private static final long SSID_VERIFY_POLL_MS = 500;
 
     private final Object connectLock = new Object();
-    private final AtomicInteger connectGeneration = new AtomicInteger(0);
+    private final ConnectAttemptGeneration connectAttemptGeneration = new ConnectAttemptGeneration();
     private final Handler connectHandler = new Handler(Looper.getMainLooper());
     private PluginCall activeConnectCall;
     private AtomicBoolean connectCompleted;
@@ -685,7 +685,7 @@ public class CapacitorWifiPlugin extends Plugin {
     public void disconnect(PluginCall call) {
         try {
             localNetworkPermissionEpoch.incrementAndGet();
-            int generation = connectGeneration.get();
+            int generation = connectAttemptGeneration.current();
             completeConnectFailure(
                 generation,
                 "CONNECTION_FAILED",
@@ -1241,7 +1241,7 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void invalidateStaleConnectMonitoring() {
-        connectGeneration.incrementAndGet();
+        connectAttemptGeneration.invalidateMonitoring();
         clearSsidVerification();
         synchronized (ssidCaptureLock) {
             networkCallbackCapturedSsidGeneration = -1;
@@ -1308,7 +1308,7 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private int beginConnectAttempt(PluginCall call, String ssid, Boolean autoRouteTraffic, int timeoutMs) {
-        int generation = connectGeneration.incrementAndGet();
+        int generation = connectAttemptGeneration.beginAttempt();
         synchronized (connectLock) {
             activeConnectCall = call;
             if (connectCompleted == null) {
@@ -1346,7 +1346,7 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private boolean isCurrentConnectAttempt(int generation) {
-        return generation == connectGeneration.get();
+        return connectAttemptGeneration.isCurrent(generation);
     }
 
     private void startSsidVerification(int generation, @Nullable Network network, String expectedSsid, boolean keepCallbackOnSuccess) {
