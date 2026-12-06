@@ -106,7 +106,8 @@ public class CapacitorWifiPlugin extends Plugin {
     private Network modernConnectNetwork;
 
     private final AtomicInteger localNetworkPermissionEpoch = new AtomicInteger(0);
-    private int pendingLocalNetworkPermissionEpoch = -1;
+    // Epoch captured by each pending localNetwork permission request, keyed by the connect call id.
+    private final Map<String, Integer> localNetworkPermissionEpochByCallId = new HashMap<>();
 
     // Lock for thread-safe access to boundNetwork
 
@@ -460,7 +461,7 @@ public class CapacitorWifiPlugin extends Plugin {
         ) {
             final int permissionEpoch = localNetworkPermissionEpoch.get();
             synchronized (connectLock) {
-                pendingLocalNetworkPermissionEpoch = permissionEpoch;
+                localNetworkPermissionEpochByCallId.put(call.getCallbackId(), permissionEpoch);
             }
             requestPermissionForAlias("localNetwork", call, "connectModernAfterLocalNetworkCallback");
             return;
@@ -1141,12 +1142,20 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @PermissionCallback
     private void connectModernAfterLocalNetworkCallback(PluginCall call) {
-        int permissionEpoch;
+        Integer permissionEpoch;
+        boolean ownsReservation;
         synchronized (connectLock) {
-            permissionEpoch = pendingLocalNetworkPermissionEpoch;
-            pendingLocalNetworkPermissionEpoch = -1;
+            permissionEpoch = localNetworkPermissionEpochByCallId.remove(call.getCallbackId());
+            // disconnect() may have settled this call and a newer connect() may hold the slot now:
+            // only the call that still owns the active reservation may resume or clear it.
+            ownsReservation =
+                activeConnectCall != null &&
+                call.getCallbackId() != null &&
+                call.getCallbackId().equals(activeConnectCall.getCallbackId()) &&
+                connectCompleted != null &&
+                !connectCompleted.get();
         }
-        if (permissionEpoch != localNetworkPermissionEpoch.get()) {
+        if (permissionEpoch == null || permissionEpoch != localNetworkPermissionEpoch.get() || !ownsReservation) {
             return;
         }
 
