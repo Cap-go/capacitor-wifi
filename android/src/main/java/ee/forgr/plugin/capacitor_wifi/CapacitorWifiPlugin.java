@@ -56,7 +56,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 )
 public class CapacitorWifiPlugin extends Plugin {
 
-    private final String pluginVersion = "9.0.0";
+    private final String pluginVersion = "9.0.1";
 
     private WifiManager wifiManager;
     private ConnectivityManager connectivityManager;
