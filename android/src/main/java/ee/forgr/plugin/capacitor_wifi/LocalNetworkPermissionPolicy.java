@@ -3,6 +3,7 @@ package ee.forgr.plugin.capacitor_wifi;
 import androidx.annotation.Nullable;
 import com.getcapacitor.PermissionState;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -17,6 +18,8 @@ final class LocalNetworkPermissionPolicy {
     static final String ALIAS = "localNetwork";
     static final String PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK";
     static final int MIN_SDK = 37;
+    /** Plugin permission aliases other than localNetwork, as declared on CapacitorWifiPlugin. */
+    static final List<String> OTHER_ALIASES = Collections.singletonList("location");
 
     private LocalNetworkPermissionPolicy() {}
 
@@ -52,27 +55,16 @@ final class LocalNetworkPermissionPolicy {
         return null;
     }
 
-    static boolean hasValidAlias(@Nullable List<String> requested, List<String> pluginAliases) {
-        if (requested == null || requested.isEmpty()) {
-            return true;
-        }
-        for (String alias : requested) {
-            if (pluginAliases.contains(alias)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** Plugin aliases to hand to the Capacitor permission launcher, with localNetwork removed. */
-    static List<String> aliasesWithoutLocalNetwork(@Nullable List<String> requested, List<String> pluginAliases) {
+    /**
+     * Aliases to hand to Capacitor's requestPermissions when localNetwork must not be requested.
+     * No list (or an empty one) means every alias, so it becomes the other plugin aliases.
+     * An empty result means only localNetwork was asked for.
+     */
+    static List<String> withoutLocalNetwork(@Nullable List<String> requested) {
+        List<String> source = requested == null || requested.isEmpty() ? OTHER_ALIASES : requested;
         List<String> aliases = new ArrayList<>();
-        boolean requestAll = requested == null || requested.isEmpty();
-        for (String alias : pluginAliases) {
-            if (ALIAS.equals(alias)) {
-                continue;
-            }
-            if (requestAll || requested.contains(alias)) {
+        for (String alias : source) {
+            if (!ALIAS.equals(alias) && !aliases.contains(alias)) {
                 aliases.add(alias);
             }
         }

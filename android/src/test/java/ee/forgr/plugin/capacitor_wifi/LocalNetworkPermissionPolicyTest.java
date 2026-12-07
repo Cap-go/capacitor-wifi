@@ -6,14 +6,14 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import com.getcapacitor.PermissionState;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.junit.Test;
 
 public class LocalNetworkPermissionPolicyTest {
-
-    private static final List<String> PLUGIN_ALIASES = Arrays.asList("location", "localNetwork");
 
     @Test
     public void isEnforced_requiresBothTargetSdkAndDeviceSdk37() {
@@ -55,25 +55,34 @@ public class LocalNetworkPermissionPolicyTest {
     }
 
     @Test
-    public void aliasesWithoutLocalNetwork_dropsLocalNetwork() {
-        assertEquals(Collections.singletonList("location"), LocalNetworkPermissionPolicy.aliasesWithoutLocalNetwork(null, PLUGIN_ALIASES));
+    public void withoutLocalNetwork_defaultsToOtherAliases() {
+        assertEquals(Collections.singletonList("location"), LocalNetworkPermissionPolicy.withoutLocalNetwork(null));
+        assertEquals(Collections.singletonList("location"), LocalNetworkPermissionPolicy.withoutLocalNetwork(Collections.emptyList()));
+    }
+
+    @Test
+    public void withoutLocalNetwork_dropsOnlyLocalNetwork() {
         assertEquals(
             Collections.singletonList("location"),
-            LocalNetworkPermissionPolicy.aliasesWithoutLocalNetwork(Collections.emptyList(), PLUGIN_ALIASES)
+            LocalNetworkPermissionPolicy.withoutLocalNetwork(Arrays.asList("location", "localNetwork"))
         );
+        assertTrue(LocalNetworkPermissionPolicy.withoutLocalNetwork(Collections.singletonList("localNetwork")).isEmpty());
+        // Unknown aliases are kept so Capacitor rejects them like any other plugin.
         assertEquals(
-            Collections.singletonList("location"),
-            LocalNetworkPermissionPolicy.aliasesWithoutLocalNetwork(Arrays.asList("location", "localNetwork"), PLUGIN_ALIASES)
-        );
-        assertTrue(
-            LocalNetworkPermissionPolicy.aliasesWithoutLocalNetwork(Collections.singletonList("localNetwork"), PLUGIN_ALIASES).isEmpty()
+            Collections.singletonList("camera"),
+            LocalNetworkPermissionPolicy.withoutLocalNetwork(Arrays.asList("camera", "localNetwork"))
         );
     }
 
     @Test
-    public void hasValidAlias_rejectsUnknownAliasesOnly() {
-        assertTrue(LocalNetworkPermissionPolicy.hasValidAlias(null, PLUGIN_ALIASES));
-        assertTrue(LocalNetworkPermissionPolicy.hasValidAlias(Collections.singletonList("localNetwork"), PLUGIN_ALIASES));
-        assertFalse(LocalNetworkPermissionPolicy.hasValidAlias(Collections.singletonList("camera"), PLUGIN_ALIASES));
+    public void otherAliases_matchPluginAnnotation() {
+        List<String> declared = new java.util.ArrayList<>();
+        CapacitorPlugin annotation = CapacitorWifiPlugin.class.getAnnotation(CapacitorPlugin.class);
+        for (Permission permission : annotation.permissions()) {
+            if (!LocalNetworkPermissionPolicy.ALIAS.equals(permission.alias())) {
+                declared.add(permission.alias());
+            }
+        }
+        assertEquals(declared, LocalNetworkPermissionPolicy.OTHER_ALIASES);
     }
 }

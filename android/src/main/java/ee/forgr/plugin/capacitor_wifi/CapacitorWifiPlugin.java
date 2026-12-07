@@ -140,7 +140,8 @@ public class CapacitorWifiPlugin extends Plugin {
             return;
         }
         // localNetwork must not be requested here (app targets API 36 or lower, device below API 37,
-        // or the permission is not declared): request the other aliases and report localNetwork state.
+        // or the permission is not declared). Drop it and let Capacitor handle the rest; checkPermissions
+        // then reports the localNetwork state from getPermissionStates().
         List<String> requested = null;
         JSArray providedPerms = call.getArray("permissions");
         if (providedPerms != null) {
@@ -150,20 +151,13 @@ public class CapacitorWifiPlugin extends Plugin {
                 requested = null;
             }
         }
-        List<String> pluginAliases = new ArrayList<>();
-        for (Permission perm : getPluginHandle().getPluginAnnotation().permissions()) {
-            pluginAliases.add(perm.alias());
-        }
-        if (!LocalNetworkPermissionPolicy.hasValidAlias(requested, pluginAliases)) {
-            call.reject("No valid permission alias was requested of this plugin.");
-            return;
-        }
-        List<String> aliases = LocalNetworkPermissionPolicy.aliasesWithoutLocalNetwork(requested, pluginAliases);
-        if (aliases.isEmpty()) {
+        List<String> remaining = LocalNetworkPermissionPolicy.withoutLocalNetwork(requested);
+        if (remaining.isEmpty()) {
             checkPermissions(call);
             return;
         }
-        requestPermissionForAliases(aliases.toArray(new String[0]), call, "checkPermissions");
+        call.getData().put("permissions", new JSArray(remaining));
+        super.requestPermissions(call);
     }
 
     private boolean requiresLocalNetworkPermissionForAutoRoute() {

@@ -9,7 +9,8 @@ const formatStates = (result) =>
   `localNetwork=${result?.localNetwork ?? 'missing'} location=${result?.location ?? 'missing'}`;
 
 async function run(label, action) {
-  status.textContent = `${label} running`;
+  // Neutral text while the call runs: every asserted label is written only from the plugin outcome.
+  status.textContent = 'LN pending';
   try {
     const outcome = await action();
     status.textContent = `${label} ok ${outcome}`;
