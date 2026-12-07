@@ -31,8 +31,10 @@ export interface CapacitorWifiPlugin {
    * Connect to a Wi-Fi network.
    * On Android, this creates a temporary connection that doesn't route traffic through the network by default.
    * Set autoRouteTraffic to true to bind app traffic to the connected network (useful for local/device-hosted APs).
-   * On Android 17 (API 37) and later, apps targeting API 37+ also need the `localNetwork` runtime permission
-   * (`ACCESS_LOCAL_NETWORK`, NEARBY_DEVICES group) for WebView and other local LAN traffic after connecting.
+   * When the app targets API 37+ and runs on an Android 17 (API 37)+ device, `autoRouteTraffic: true` also needs the
+   * `localNetwork` runtime permission (`ACCESS_LOCAL_NETWORK`, NEARBY_DEVICES group), which the app must declare in its
+   * own AndroidManifest.xml. The plugin prompts for it on connect and rejects with `PERMISSION_DENIED` if it is denied
+   * or not declared. Apps targeting API 36 or lower are never prompted (local network access comes with INTERNET).
    * For a persistent connection on Android, use addNetwork() instead.
    * On iOS, this creates a persistent connection by default.
    * Set `joinOnce` to `true` on iOS for a temporary connection that is removed when the app quits, sleeps, or stays in the background for more than 15 seconds.
@@ -62,7 +64,7 @@ export interface CapacitorWifiPlugin {
    *       // Ask the user to enable Wi-Fi
    *       break;
    *     case WifiConnectionErrorCode.PERMISSION_DENIED:
-   *       // Request location and, on Android 17+, localNetwork when using autoRouteTraffic
+   *       // Request location and, for targetSdk 37+ apps on Android 17+, localNetwork when using autoRouteTraffic
    *       break;
    *     default:
    *       // Generic connection error
@@ -209,7 +211,9 @@ export interface CapacitorWifiPlugin {
   /**
    * Check permission status for Wi-Fi related runtime permissions.
    * Location permission is required for Wi-Fi operations on both platforms.
-   * On Android 17 (API 37)+, `localNetwork` reflects `ACCESS_LOCAL_NETWORK` (granted on older Android API levels).
+   * On Android, `localNetwork` reflects `ACCESS_LOCAL_NETWORK` only when the app targets API 37+ and runs on an
+   * Android 17 (API 37)+ device. It is `granted` otherwise (local network access comes with INTERNET), and `denied`
+   * when the app targets API 37+ but does not declare `ACCESS_LOCAL_NETWORK` in its manifest.
    * On iOS, `localNetwork` is always `granted` (not applicable). On web, permission methods are not implemented.
    *
    * @returns Promise that resolves with the permission status
@@ -227,7 +231,10 @@ export interface CapacitorWifiPlugin {
   /**
    * Request Wi-Fi related runtime permissions from the user.
    * Location permission is required for Wi-Fi operations on both platforms.
-   * On Android 17 (API 37)+, request `localNetwork` before `connect({ autoRouteTraffic: true })` to local APs.
+   * Request `localNetwork` before `connect({ autoRouteTraffic: true })` to local APs. Android only prompts for it when
+   * the app targets API 37+, runs on an Android 17 (API 37)+ device, and declares `ACCESS_LOCAL_NETWORK`; otherwise
+   * the current `localNetwork` state is returned without a prompt. On iOS, requesting only `localNetwork` does not
+   * trigger the location prompt.
    *
    * @param options - Optional permission request options
    * @returns Promise that resolves with the updated permission status
@@ -416,7 +423,7 @@ export interface ConnectOptions {
    * Whether to automatically route app traffic through the connected Wi-Fi network (Android only)
    * When enabled, it binds the app process to the connected network using ConnectivityManager.bindProcessToNetwork()
    * This is useful for connecting to local/device-hosted APs (e.g., ESP32, IoT devices) that don't have internet access.
-   * On Android 17 (API 37)+ with `targetSdkVersion` 37+, also requires `localNetwork` permission for LAN HTTP/WebSocket traffic.
+   * When the app targets API 37+ and runs on an Android 17 (API 37)+ device, also requires the `localNetwork` permission for LAN HTTP/WebSocket traffic.
    *
    * @since 7.0.0
    * @default false
@@ -756,10 +763,12 @@ export interface PermissionStatus {
   location: PermissionState;
 
   /**
-   * Local network permission state (Android `ACCESS_LOCAL_NETWORK` on API 37+).
-   * Always `granted` on Android API levels below 37 and on iOS. Omitted on web.
+   * Local network permission state (Android `ACCESS_LOCAL_NETWORK`).
+   * Runtime state only when the app targets API 37+ and runs on an Android 17 (API 37)+ device; `denied` in that case
+   * if the app manifest does not declare `ACCESS_LOCAL_NETWORK`. Always `granted` for apps targeting API 36 or lower,
+   * on devices below API 37, and on iOS. Omitted on web.
    *
-   * @since 9.0.2
+   * @since 9.1.0
    */
   localNetwork?: PermissionState;
 }

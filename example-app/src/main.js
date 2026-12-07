@@ -5,6 +5,7 @@ const CapacitorUpdater = {
 import { Capacitor } from '@capacitor/core';
 
 import './style.css';
+import './local-network-e2e.js';
 import { CapacitorWifi } from '@capgo/capacitor-wifi';
 
 const plugin = CapacitorWifi;

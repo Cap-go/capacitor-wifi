@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Refs #42: run the local network permission Maestro flows in .maestro and collect logs and screenshots.
+#   scripts/run-local-network-maestro.sh android <apk-dir>
+#     <apk-dir> holds target37.apk (default build), target36.apk (-PexampleTargetSdk=36) and
+#     undeclared.apk (-PexampleOmitLocalNetwork=true). Needs an Android 17 (API 37) emulator on adb.
+#   scripts/run-local-network-maestro.sh ios
+#     Needs the default example app installed on the booted iOS simulator.
+set -uo pipefail
+
+platform="${1:?usage: run-local-network-maestro.sh android <apk-dir> | ios}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="${MAESTRO_OUT:-$root/maestro-artifacts/local-network-$platform}"
+mkdir -p "$out"
+status=0
+
+run_flow() {
+  local name="$1"
+  local flow="$root/.maestro/$2"
+  if (cd "$out" && maestro test "$flow" --format junit --output "$out/$name.xml" --debug-output "$out/$name-debug" >"$out/$name.log" 2>&1); then
+    echo "PASS $name"
+  else
+    echo "FAIL $name (see $out/$name.log)"
+    status=1
+  fi
+}
+
+case "$platform" in
+  android)
+    apk_dir="${2:?apk dir required}"
+    sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+    echo "Android emulator API level: $sdk"
+    if [ "$sdk" -ge 37 ]; then
+      entries="grant:target37 deny:target37 target36:target36 undeclared:undeclared"
+    else
+      echo "Below API 37: running the not-enforced flows only (grant/deny/undeclared need Android 17)"
+      entries="below-api37:target37 below-api37:undeclared target36:target36"
+    fi
+    for entry in $entries; do
+      flow_name="${entry%%:*}"
+      apk_name="${entry##*:}"
+      name="$flow_name-$apk_name"
+      apk="$apk_dir/$apk_name.apk"
+      adb uninstall app.capgo.plugin.Wifi >/dev/null 2>&1 || true
+      # Plain install on purpose: -g would pre-grant the runtime permissions under test.
+      adb install "$apk" >"$out/android-$name-install.log" 2>&1 || { echo "FAIL install $apk"; status=1; continue; }
+      run_flow "android-$name" "android-local-network-$flow_name.yaml"
+    done
+    ;;
+  ios)
+    for name in grant deny; do
+      xcrun simctl privacy booted reset location app.capgo.wifi >/dev/null 2>&1 || true
+      run_flow "ios-$name" "ios-local-network-$name.yaml"
+    done
+    ;;
+  *)
+    echo "unknown platform: $platform"
+    exit 2
+    ;;
+esac
+
+exit "$status"

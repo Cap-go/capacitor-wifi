@@ -1,0 +1,31 @@
+# Refs #42: targetSdk 37 app on an Android 17 (API 37) device, user denies local network access.
+appId: app.capgo.plugin.Wifi
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'LN idle'
+    timeout: 30000
+- tapOn: 'LN request localNetwork'
+- extendedWaitUntil:
+    visible:
+      id: 'com.android.permissioncontroller:id/permission_deny_button'
+    timeout: 15000
+- tapOn:
+    id: 'com.android.permissioncontroller:id/permission_deny_button'
+- extendedWaitUntil:
+    visible: 'LN request localNetwork ok localNetwork=(denied|prompt-with-rationale) .*'
+    timeout: 15000
+# connect({ autoRouteTraffic: true }) asks again; deny again and expect the real PERMISSION_DENIED rejection.
+- tapOn: 'LN connect autoRoute'
+- runFlow:
+    when:
+      visible:
+        id: 'com.android.permissioncontroller:id/permission_deny_button'
+    commands:
+      - tapOn:
+          id: 'com.android.permissioncontroller:id/permission_deny_button'
+- extendedWaitUntil:
+    visible: 'LN connect autoRoute error code=PERMISSION_DENIED message=Local network permission is required.*'
+    timeout: 15000
+- takeScreenshot: android-local-network-deny

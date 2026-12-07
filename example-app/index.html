@@ -96,6 +96,21 @@
         background: rgba(148, 163, 184, 0.2);
         color: #94a3b8;
       }
+      .ln-e2e {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+      }
+      .ln-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+      #ln-status {
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
     </style>
   </head>
   <body>
@@ -104,6 +119,18 @@
         <button class="nav-button active" data-page="wifi">WiFi Actions</button>
         <button class="nav-button" data-page="http">HTTP Test</button>
       </div>
+
+      <!-- Local network permission e2e harness, driven by the Maestro flows in ../.maestro -->
+      <section id="ln-e2e" class="ln-e2e">
+        <div class="ln-row">
+          <button id="ln-check" type="button">LN check</button>
+          <button id="ln-request-local" type="button">LN request localNetwork</button>
+          <button id="ln-request-location" type="button">LN request location</button>
+          <button id="ln-connect" type="button">LN connect autoRoute</button>
+        </div>
+        <input id="ln-ssid" value="AndroidWifi" aria-label="LN SSID" />
+        <pre id="ln-status">LN idle</pre>
+      </section>
 
       <!-- WiFi Actions Page -->
       <div id="wifi-page" class="page-view active">

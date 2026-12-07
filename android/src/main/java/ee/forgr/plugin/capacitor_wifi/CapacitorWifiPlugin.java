@@ -7,6 +7,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -44,10 +46,8 @@ import java.net.NetworkInterface;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -57,14 +57,16 @@ import org.json.JSONException;
     name = "CapacitorWifi",
     permissions = {
         @Permission(alias = "location", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }),
-        @Permission(alias = "localNetwork", strings = { CapacitorWifiPlugin.PERMISSION_ACCESS_LOCAL_NETWORK })
+        @Permission(alias = LocalNetworkPermissionPolicy.ALIAS, strings = { LocalNetworkPermissionPolicy.PERMISSION })
     }
 )
 public class CapacitorWifiPlugin extends Plugin {
 
-    static final String PERMISSION_ACCESS_LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
-
-    private static final int LOCAL_NETWORK_PERMISSION_MIN_SDK = 37;
+    private static final String LOCAL_NETWORK_DENIED_MESSAGE =
+        "Local network permission is required for autoRouteTraffic when the app targets API 37+ on Android 17+.";
+    private static final String LOCAL_NETWORK_UNDECLARED_MESSAGE =
+        "android.permission.ACCESS_LOCAL_NETWORK is not declared in the app AndroidManifest.xml. " +
+        "Apps targeting API 37+ must declare it to use autoRouteTraffic on Android 17+.";
 
     private final String pluginVersion = "9.0.1";
 
@@ -118,124 +120,71 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     @Override
-    public PermissionState getPermissionState(String alias) {
-        if ("localNetwork".equals(alias) && Build.VERSION.SDK_INT < LOCAL_NETWORK_PERMISSION_MIN_SDK) {
-            return PermissionState.GRANTED;
-        }
-        return super.getPermissionState(alias);
-    }
-
-    @Override
     public Map<String, PermissionState> getPermissionStates() {
         Map<String, PermissionState> states = new HashMap<>(super.getPermissionStates());
-        if (Build.VERSION.SDK_INT < LOCAL_NETWORK_PERMISSION_MIN_SDK) {
-            states.put("localNetwork", PermissionState.GRANTED);
+        PermissionState override = LocalNetworkPermissionPolicy.stateOverride(
+            requiresLocalNetworkPermissionForAutoRoute(),
+            isLocalNetworkPermissionDeclared()
+        );
+        if (override != null) {
+            states.put(LocalNetworkPermissionPolicy.ALIAS, override);
         }
         return states;
     }
 
     @PluginMethod
     @Override
-    public void checkPermissions(PluginCall pluginCall) {
-        Map<String, PermissionState> permissionsResult = getPermissionStates();
-
-        if (permissionsResult.isEmpty()) {
-            pluginCall.resolve();
-        } else {
-            JSObject permissionsResultJSON = new JSObject();
-            for (Map.Entry<String, PermissionState> entry : permissionsResult.entrySet()) {
-                permissionsResultJSON.put(entry.getKey(), entry.getValue());
-            }
-
-            pluginCall.resolve(permissionsResultJSON);
-        }
-    }
-
-    @PluginMethod
-    @Override
     public void requestPermissions(PluginCall call) {
-        if (Build.VERSION.SDK_INT >= LOCAL_NETWORK_PERMISSION_MIN_SDK) {
+        if (requiresLocalNetworkPermissionForAutoRoute() && isLocalNetworkPermissionDeclared()) {
             super.requestPermissions(call);
             return;
         }
-        requestPermissionsBelowLocalNetworkMinSdk(call);
-    }
-
-    private void requestPermissionsBelowLocalNetworkMinSdk(PluginCall call) {
-        CapacitorPlugin annotation = getPluginHandle().getPluginAnnotation();
-        String[] permAliases = null;
-        Set<String> autoGrantPerms = new HashSet<>();
-
+        // localNetwork must not be requested here (app targets API 36 or lower, device below API 37,
+        // or the permission is not declared): request the other aliases and report localNetwork state.
+        List<String> requested = null;
         JSArray providedPerms = call.getArray("permissions");
-        List<String> providedPermsList = null;
-
         if (providedPerms != null) {
             try {
-                providedPermsList = providedPerms.toList();
+                requested = providedPerms.toList();
             } catch (JSONException ignored) {
-                // do nothing
+                requested = null;
             }
         }
-
-        Set<String> aliasSet = new HashSet<>();
-        if (providedPermsList == null || providedPermsList.isEmpty()) {
-            for (Permission perm : annotation.permissions()) {
-                if ("localNetwork".equals(perm.alias())) {
-                    continue;
-                }
-                if (perm.strings().length == 0 || (perm.strings().length == 1 && perm.strings()[0].isEmpty())) {
-                    if (!perm.alias().isEmpty()) {
-                        autoGrantPerms.add(perm.alias());
-                    }
-                } else {
-                    aliasSet.add(perm.alias());
-                }
-            }
-
-            permAliases = aliasSet.toArray(new String[0]);
-        } else {
-            for (Permission perm : annotation.permissions()) {
-                if ("localNetwork".equals(perm.alias())) {
-                    continue;
-                }
-                if (providedPermsList.contains(perm.alias())) {
-                    aliasSet.add(perm.alias());
-                }
-            }
-
-            if (aliasSet.isEmpty()) {
-                resolvePermissionStatus(call);
-                return;
-            }
-
-            permAliases = aliasSet.toArray(new String[0]);
+        List<String> pluginAliases = new ArrayList<>();
+        for (Permission perm : getPluginHandle().getPluginAnnotation().permissions()) {
+            pluginAliases.add(perm.alias());
         }
-
-        if (permAliases != null && permAliases.length > 0) {
-            requestPermissionForAliases(permAliases, call, "checkPermissions");
-        } else if (!autoGrantPerms.isEmpty()) {
-            resolvePermissionStatus(call);
-        } else {
-            resolvePermissionStatus(call);
-        }
-    }
-
-    private void resolvePermissionStatus(PluginCall call) {
-        Map<String, PermissionState> permissionsResult = getPermissionStates();
-        if (permissionsResult.isEmpty()) {
-            call.resolve();
+        if (!LocalNetworkPermissionPolicy.hasValidAlias(requested, pluginAliases)) {
+            call.reject("No valid permission alias was requested of this plugin.");
             return;
         }
-
-        JSObject permissionsResultJSON = new JSObject();
-        for (Map.Entry<String, PermissionState> entry : permissionsResult.entrySet()) {
-            permissionsResultJSON.put(entry.getKey(), entry.getValue());
+        List<String> aliases = LocalNetworkPermissionPolicy.aliasesWithoutLocalNetwork(requested, pluginAliases);
+        if (aliases.isEmpty()) {
+            checkPermissions(call);
+            return;
         }
-        call.resolve(permissionsResultJSON);
+        requestPermissionForAliases(aliases.toArray(new String[0]), call, "checkPermissions");
     }
 
     private boolean requiresLocalNetworkPermissionForAutoRoute() {
-        return Build.VERSION.SDK_INT >= LOCAL_NETWORK_PERMISSION_MIN_SDK;
+        return LocalNetworkPermissionPolicy.isEnforced(Build.VERSION.SDK_INT, getContext().getApplicationInfo().targetSdkVersion);
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean isLocalNetworkPermissionDeclared() {
+        try {
+            PackageManager packageManager = getContext().getPackageManager();
+            String packageName = getContext().getPackageName();
+            PackageInfo info;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                info = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
+            } else {
+                info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS);
+            }
+            return LocalNetworkPermissionPolicy.isDeclared(info.requestedPermissions);
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
     }
 
     @PluginMethod
@@ -454,10 +403,15 @@ public class CapacitorWifiPlugin extends Plugin {
             return;
         }
 
+        if (Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()) {
+            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_UNDECLARED_MESSAGE, "permission");
+            return;
+        }
+
         if (
             Boolean.TRUE.equals(autoRouteTraffic) &&
             requiresLocalNetworkPermissionForAutoRoute() &&
-            getPermissionState("localNetwork") != PermissionState.GRANTED
+            getPermissionState(LocalNetworkPermissionPolicy.ALIAS) != PermissionState.GRANTED
         ) {
             // Prior connect() may still hold a live NetworkCallback with the same generation; only
             // the permission result may start the new network request for this reserved call.
@@ -466,7 +420,7 @@ public class CapacitorWifiPlugin extends Plugin {
             synchronized (connectLock) {
                 localNetworkPermissionEpochByCallId.put(call.getCallbackId(), permissionEpoch);
             }
-            requestPermissionForAlias("localNetwork", call, "connectModernAfterLocalNetworkCallback");
+            requestPermissionForAlias(LocalNetworkPermissionPolicy.ALIAS, call, "connectModernAfterLocalNetworkCallback");
             return;
         }
 
@@ -1162,13 +1116,8 @@ public class CapacitorWifiPlugin extends Plugin {
             return;
         }
 
-        if (getPermissionState("localNetwork") != PermissionState.GRANTED) {
-            rejectConnectAndClear(
-                call,
-                "PERMISSION_DENIED",
-                "Local network permission is required for autoRouteTraffic on Android 17+.",
-                "permission"
-            );
+        if (getPermissionState(LocalNetworkPermissionPolicy.ALIAS) != PermissionState.GRANTED) {
+            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
             return;
         }
         connectModern(call);
