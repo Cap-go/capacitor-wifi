@@ -365,6 +365,9 @@ Request `localNetwork` before `connect({ autoRouteTraffic: true })` to local APs
 the app targets API 37+, runs on an Android 17 (API 37)+ device, and declares `ACCESS_LOCAL_NETWORK`; otherwise
 the current `localNetwork` state is returned without a prompt. On iOS, requesting only `localNetwork` does not
 trigger the location prompt.
+Default selection: with no `options` or an empty `permissions` list, every alias is requested. On Android that
+includes `localNetwork` when the app targets API 37+, runs on Android 17 (API 37)+ and declares
+`ACCESS_LOCAL_NETWORK`, so the user may see both prompts. Pass `permissions: ['location']` to request location only.
 
 | Param         | Type                                                                            | Description                           |
 | ------------- | ------------------------------------------------------------------------------- | ------------------------------------- |
@@ -599,9 +602,9 @@ Permission status
 
 Options for requesting permissions
 
-| Prop              | Type                                          | Description            | Since |
-| ----------------- | --------------------------------------------- | ---------------------- | ----- |
-| **`permissions`** | <code>('location' \| 'localNetwork')[]</code> | Permissions to request | 7.0.0 |
+| Prop              | Type                                          | Description                                                                                                                                  | Since |
+| ----------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----- |
+| **`permissions`** | <code>('location' \| 'localNetwork')[]</code> | Permissions to request. Omitted or empty requests every alias (`location`, plus `localNetwork` on Android when it is enforced and declared). | 7.0.0 |
 
 
 #### PluginListenerHandle

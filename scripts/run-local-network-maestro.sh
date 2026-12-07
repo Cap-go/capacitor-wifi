@@ -12,6 +12,7 @@ platform="${1:?usage: run-local-network-maestro.sh android <apk-dir> | ios}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${MAESTRO_OUT:-$root/maestro-artifacts/local-network-$platform}"
 mkdir -p "$out"
+out="$(cd "$out" && pwd)"
 status=0
 
 run_flow() {

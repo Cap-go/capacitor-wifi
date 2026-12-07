@@ -5,7 +5,7 @@ appId: app.capgo.plugin.Wifi
 - launchApp:
     clearState: true
 - extendedWaitUntil:
-    visible: 'LN idle'
+    visible: 'LN ready'
     timeout: 30000
 - tapOn: 'LN check'
 - extendedWaitUntil:

@@ -31,11 +31,14 @@ const handlers = {
     ),
   'ln-connect': () =>
     run('LN connect autoRoute', async () => {
-      await CapacitorWifi.connect({ ssid: ssidInput.value, autoRouteTraffic: true, timeoutMs: 60000 });
-      return `connected ssid=${ssidInput.value}`;
+      const ssid = ssidInput.value;
+      await CapacitorWifi.connect({ ssid, autoRouteTraffic: true, timeoutMs: 60000 });
+      return `connected ssid=${ssid}`;
     }),
 };
 
 Object.entries(handlers).forEach(([id, handler]) => {
   document.getElementById(id)?.addEventListener('click', handler);
 });
+// Flows wait for this before tapping, so a tap can never land before the handlers are attached.
+status.textContent = 'LN ready';

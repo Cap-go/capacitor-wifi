@@ -3,8 +3,12 @@ appId: app.capgo.plugin.Wifi
 ---
 - launchApp:
     clearState: true
+    # Maestro grants every declared permission by default; keep ACCESS_LOCAL_NETWORK ungranted so the prompt is real.
+    permissions:
+      all: allow
+      android.permission.ACCESS_LOCAL_NETWORK: unset
 - extendedWaitUntil:
-    visible: 'LN idle'
+    visible: 'LN ready'
     timeout: 30000
 - tapOn: 'LN check'
 - extendedWaitUntil:

@@ -1093,6 +1093,12 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @PermissionCallback
     private void connectModernAfterLocalNetworkCallback(PluginCall call) {
+        // Permission results arrive on the main thread while connect() and disconnect() run on the plugin
+        // task queue. Resume on that queue so the epoch and reservation checks cannot interleave with them.
+        getBridge().execute(() -> resumeConnectAfterLocalNetworkPermission(call));
+    }
+
+    private void resumeConnectAfterLocalNetworkPermission(PluginCall call) {
         Integer permissionEpoch;
         boolean ownsReservation;
         synchronized (connectLock) {

@@ -6,7 +6,7 @@ appId: app.capgo.wifi
     permissions:
       location: unset
 - extendedWaitUntil:
-    visible: 'LN idle'
+    visible: 'LN ready'
     timeout: 30000
 - tapOn: 'LN request location'
 - extendedWaitUntil:
