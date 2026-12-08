@@ -255,7 +255,8 @@ jobs:
       - name: Run Maestro local network flows (iOS)
         run: |
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
-          export MAESTRO_DEVICE="$IOS_SIMULATOR_UDID"
+          export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
+          xcrun simctl privacy "$MAESTRO_DEVICE" reset location app.capgo.wifi || true
           bash ./scripts/run-local-network-maestro.sh ios
       - name: Upload Maestro artifacts
         if: always()
