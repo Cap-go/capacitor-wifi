@@ -133,7 +133,12 @@ jobs:
       fail-fast: false
       matrix:
         # 37 runs grant, deny, targetSdk 36 and undeclared; 36 runs below-api37 and targetSdk 36.
-        api-level: [36, 37]
+        # android-emulator-runner needs "37.0" (not 37) so sdkmanager installs platforms;android-37.0.
+        include:
+          - api-level: 36
+            emulator-api-level: 36
+          - api-level: 37
+            emulator-api-level: "37.0"
     # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
     timeout-minutes: 10
     name: Android Maestro local network permission (API ${{ matrix.api-level }})
@@ -175,16 +180,28 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Update Android SDK cmdline-tools (API 37 emulator)
+        if: matrix.api-level == 37
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "cmdline-tools;latest" > /dev/null
+          if [ -d "$SDK/cmdline-tools/latest-2" ]; then
+            rm -rf "$SDK/cmdline-tools/latest"
+            mv "$SDK/cmdline-tools/latest-2" "$SDK/cmdline-tools/latest"
+          fi
       - name: Run Maestro local network flows (Android API ${{ matrix.api-level }})
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ matrix.api-level }}
+          api-level: ${{ matrix.emulator-api-level }}
           target: google_apis
           arch: x86_64
           profile: pixel_7
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: bash ./scripts/run-local-network-maestro.sh android "$GITHUB_WORKSPACE/maestro-apks"
+          script: |
+            timeout 300 bash -c 'until adb shell service check package 2>/dev/null | grep -q found; do sleep 2; done'
+            bash ./scripts/run-local-network-maestro.sh android "$GITHUB_WORKSPACE/maestro-apks"
       - name: Upload Maestro artifacts
         if: always()
         uses: actions/upload-artifact@v4
