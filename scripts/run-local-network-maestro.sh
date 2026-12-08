@@ -29,6 +29,9 @@ run_flow() {
 case "$platform" in
   android)
     apk_dir="${2:?apk dir required}"
+    adb_pkg=(adb)
+    [ -n "${MAESTRO_DEVICE:-}" ] && adb_pkg+=(-s "$MAESTRO_DEVICE")
+    timeout 300 bash -c 'until "${@}" shell service check package 2>/dev/null | grep -q found; do sleep 2; done' _ "${adb_pkg[@]}"
     sdk="$(adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell getprop ro.build.version.sdk | tr -d '\r')"
     echo "Android emulator API level: $sdk"
     if [ "$sdk" -ge 37 ]; then
