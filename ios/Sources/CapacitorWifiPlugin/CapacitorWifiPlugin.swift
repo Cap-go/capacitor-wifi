@@ -304,9 +304,28 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         }
     }
 
+    private func requestedPermissionNames(from call: CAPPluginCall) -> [String]? {
+        if let permissions = call.getArray("permissions", String.self) {
+            return permissions
+        }
+        if let permissions = call.getArray("permissions") as? [String] {
+            return permissions
+        }
+        guard let raw = call.options["permissions"] else {
+            return nil
+        }
+        if let permissions = raw as? [String] {
+            return permissions
+        }
+        if let permissions = raw as? [Any] {
+            return permissions.compactMap { $0 as? String }
+        }
+        return nil
+    }
+
     private func shouldRequestLocationPermission(for call: CAPPluginCall) -> Bool {
-        guard let permissions = call.getArray("permissions") as? [String] else {
-            return true
+        guard let permissions = requestedPermissionNames(from: call) else {
+            return false
         }
         if permissions.isEmpty {
             return true
