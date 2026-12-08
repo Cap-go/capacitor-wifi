@@ -41,8 +41,4 @@ Object.entries(handlers).forEach(([id, handler]) => {
   document.getElementById(id)?.addEventListener('click', handler);
 });
 // Flows wait for this before tapping, so a tap can never land before the handlers are attached.
-void CapacitorWifi.getPluginVersion()
-  .catch(() => {})
-  .finally(() => {
-    status.textContent = 'LN ready';
-  });
+status.textContent = 'LN ready';
