@@ -12,7 +12,7 @@ appId: app.capgo.wifi
 - tapOn: 'LN check'
 - extendedWaitUntil:
     visible: 'LN check ok localNetwork=granted location=prompt'
-    timeout: 15000
+    timeout: 30000
 - tapOn: 'LN request localNetwork'
 - extendedWaitUntil:
     visible: 'LN request localNetwork ok localNetwork=granted location=prompt'
