@@ -45,6 +45,12 @@ case "$platform" in
       adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} uninstall app.capgo.plugin.Wifi >/dev/null 2>&1 || true
       # Plain install on purpose: -g would pre-grant the runtime permissions under test.
       adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} install "$apk" >"$out/android-$name-install.log" 2>&1 || { echo "FAIL install $apk"; status=1; continue; }
+      if [ "$sdk" -ge 37 ]; then
+        # Uninstall does not always clear runtime grants; revoke so each flow starts clean.
+        adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell pm revoke app.capgo.plugin.Wifi android.permission.ACCESS_LOCAL_NETWORK >/dev/null 2>&1 || true
+        adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell pm revoke app.capgo.plugin.Wifi android.permission.ACCESS_FINE_LOCATION >/dev/null 2>&1 || true
+        adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell pm revoke app.capgo.plugin.Wifi android.permission.ACCESS_COARSE_LOCATION >/dev/null 2>&1 || true
+      fi
       run_flow "android-$name" "android-local-network-$flow_name.yaml"
     done
     ;;
