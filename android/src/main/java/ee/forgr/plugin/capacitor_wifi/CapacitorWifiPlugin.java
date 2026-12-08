@@ -402,10 +402,20 @@ public class CapacitorWifiPlugin extends Plugin {
             return;
         }
 
+        PermissionState localNetworkState = getPermissionState(LocalNetworkPermissionPolicy.ALIAS);
         if (
             Boolean.TRUE.equals(autoRouteTraffic) &&
             requiresLocalNetworkPermissionForAutoRoute() &&
-            getPermissionState(LocalNetworkPermissionPolicy.ALIAS) != PermissionState.GRANTED
+            localNetworkState == PermissionState.DENIED
+        ) {
+            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
+            return;
+        }
+
+        if (
+            Boolean.TRUE.equals(autoRouteTraffic) &&
+            requiresLocalNetworkPermissionForAutoRoute() &&
+            localNetworkState != PermissionState.GRANTED
         ) {
             // Prior connect() may still hold a live NetworkCallback with the same generation; only
             // the permission result may start the new network request for this reserved call.
