@@ -237,6 +237,16 @@ jobs:
           export MAESTRO_VERSION=2.12.1
           curl -fsSL "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Cache SwiftPM and iOS Maestro DerivedData
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            build/ios-maestro
+          key: ${{ runner.os }}-ios-maestro-${{ hashFiles('**/Package.swift', '**/Package.resolved', 'example-app/ios/**', '!**/node_modules/**') }}
+          restore-keys: |
+            ${{ runner.os }}-ios-maestro-
+            ${{ runner.os }}-cap9-ios-
       - name: Build example app for the simulator
         run: |
           set -euo pipefail
@@ -256,7 +266,7 @@ jobs:
         run: |
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
           export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
-          xcrun simctl privacy "$MAESTRO_DEVICE" reset all app.capgo.wifi || true
+          xcrun simctl privacy "$MAESTRO_DEVICE" reset location app.capgo.wifi || true
           bash ./scripts/run-local-network-maestro.sh ios
       - name: Upload Maestro artifacts
         if: always()
