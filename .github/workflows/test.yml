@@ -125,3 +125,117 @@ jobs:
       - name: Verify
         id: verify_code
         run: bun run verify:web
+
+  # Refs #42: local network permission Maestro e2e (grant, deny, targetSdk 36, undeclared, below API 37).
+  maestro_android_local_network:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 37 runs grant, deny, targetSdk 36 and undeclared; 36 runs below-api37 and targetSdk 36.
+        api-level: [36, 37]
+    # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
+    timeout-minutes: 10
+    name: Android Maestro local network permission (API ${{ matrix.api-level }})
+    steps:
+      - name: Check out
+        uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Setup java
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+      - name: Install Maestro CLI
+        run: |
+          export MAESTRO_VERSION=2.12.1
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Build example app APKs (targetSdk 37, targetSdk 36, undeclared)
+        run: |
+          set -euo pipefail
+          bun i
+          bun run example:build
+          cd example-app
+          bunx cap sync android
+          cd android
+          mkdir -p "$GITHUB_WORKSPACE/maestro-apks"
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/maestro-apks/target37.apk"
+          ./gradlew assembleDebug -PexampleTargetSdk=36
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/maestro-apks/target36.apk"
+          ./gradlew assembleDebug -PexampleOmitLocalNetwork=true
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/maestro-apks/undeclared.apk"
+      - name: Enable KVM group perms
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Maestro local network flows (Android API ${{ matrix.api-level }})
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash ./scripts/run-local-network-maestro.sh android "$GITHUB_WORKSPACE/maestro-apks"
+      - name: Upload Maestro artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-local-network-android-${{ matrix.api-level }}
+          path: maestro-artifacts
+          if-no-files-found: ignore
+          retention-days: 5
+
+  maestro_ios_local_network:
+    runs-on: macOS-latest
+    # Keep this job capped at 10 minutes; never raise it unless explicitly asked.
+    timeout-minutes: 10
+    name: iOS Maestro local network permission
+    steps:
+      - name: Check out
+        uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - name: Install Maestro CLI
+        run: |
+          export MAESTRO_VERSION=2.12.1
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+      - name: Build example app for the simulator
+        run: |
+          set -euo pipefail
+          bun i
+          bun run example:build
+          cd example-app
+          bunx cap sync ios
+          UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
+          test -n "$UDID"
+          echo "IOS_SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath "$GITHUB_WORKSPACE/build/ios-maestro" build
+          xcrun simctl install "$UDID" "$GITHUB_WORKSPACE/build/ios-maestro/Build/Products/Debug-iphonesimulator/App.app"
+      - name: Run Maestro local network flows (iOS)
+        run: |
+          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
+          bash ./scripts/run-local-network-maestro.sh ios
+      - name: Upload Maestro artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: maestro-local-network-ios
+          path: maestro-artifacts
+          if-no-files-found: ignore
+          retention-days: 5
