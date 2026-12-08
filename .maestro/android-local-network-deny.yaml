@@ -18,8 +18,8 @@ appId: app.capgo.plugin.Wifi
 - tapOn:
     id: 'com.android.permissioncontroller:id/permission_deny_button'
 - extendedWaitUntil:
-    visible: 'LN request localNetwork ok localNetwork=(denied|prompt-with-rationale) .*'
-    timeout: 15000
+    visible: 'LN request localNetwork ok localNetwork=denied.*'
+    timeout: 20000
 # connect({ autoRouteTraffic: true }) asks again; deny again and expect the real PERMISSION_DENIED rejection.
 - tapOn: 'LN connect autoRoute'
 - runFlow:

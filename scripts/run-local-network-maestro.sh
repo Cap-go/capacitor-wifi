@@ -32,7 +32,8 @@ case "$platform" in
     sdk="$(adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell getprop ro.build.version.sdk | tr -d '\r')"
     echo "Android emulator API level: $sdk"
     if [ "$sdk" -ge 37 ]; then
-      entries="grant:target37 deny:target37 target36:target36 undeclared:undeclared"
+      # Run deny before grant so a prior grant cannot leave ACCESS_LOCAL_NETWORK granted on API 37.
+      entries="deny:target37 grant:target37 target36:target36 undeclared:undeclared"
     else
       echo "Below API 37: running the not-enforced flows only (grant/deny/undeclared need Android 17)"
       entries="below-api37:target37 below-api37:undeclared target36:target36"
