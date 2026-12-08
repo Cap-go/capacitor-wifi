@@ -338,12 +338,12 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         let status = getLocationPermissionStatus()
 
         if !shouldRequestLocationPermission(for: call) {
-            call.resolve(["location": status, "localNetwork": "granted"])
+            checkPermissions(call)
             return
         }
 
         if status != "prompt" {
-            call.resolve(["location": status, "localNetwork": "granted"])
+            checkPermissions(call)
             return
         }
 
