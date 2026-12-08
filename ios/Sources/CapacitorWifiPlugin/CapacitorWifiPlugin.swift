@@ -322,11 +322,11 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     private func shouldRequestLocationPermission(for call: CAPPluginCall) -> Bool {
-        guard let permissions = requestedPermissionNames(from: call) else {
-            return false
-        }
-        if permissions.isEmpty {
+        guard call.options.keys.contains("permissions") else {
             return true
+        }
+        guard let permissions = requestedPermissionNames(from: call), !permissions.isEmpty else {
+            return false
         }
         return permissions.contains("location")
     }
