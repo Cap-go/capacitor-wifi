@@ -7,7 +7,7 @@ if [ -z "${IOS_SIMULATOR_UDID:-}" ]; then
   exit 1
 fi
 
-artifact_dir="${IOS_MAESTRO_APP_DIR:-ios-maestro-app}"
+artifact_dir="${IOS_MAESTRO_APP_DIR:-maestro-artifacts}"
 app_bundle="${1:-}"
 
 resolve_bundled_app_dir() {

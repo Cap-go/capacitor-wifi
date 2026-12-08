@@ -8,6 +8,10 @@ on:
     branches: [ main ]
   workflow_call:  # Allow this workflow to be called by other workflows
 
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   guard_swiftpm_version:
     runs-on: ubuntu-latest
@@ -102,16 +106,11 @@ jobs:
         run: bash ./.github/scripts/verify-packed-example.sh ios
       - name: Build example app for Maestro (iOS)
         run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
-      - name: Archive iOS Maestro app bundle for upload
-        run: |
-          ditto -c -k --keepParent \
-            example-app/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app \
-            ios-maestro-App.zip
       - name: Upload iOS Maestro app artifact
         uses: actions/upload-artifact@v4
         with:
           name: ios-maestro-example-app
-          path: ios-maestro-App.zip
+          path: example-app/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app
           retention-days: 1
           compression-level: 9
   web:
@@ -246,10 +245,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ios-maestro-example-app
-          path: ios-maestro-app
-      - name: Unpack iOS Maestro app bundle
-        run: |
-          unzip -q ios-maestro-app/ios-maestro-App.zip -d ios-maestro-app
+          path: maestro-artifacts
       - name: Cache Maestro CLI
         uses: actions/cache@v6
         id: maestro-cache
@@ -269,14 +265,11 @@ jobs:
           test -n "$IOS_SIMULATOR_UDID"
           echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
       - name: Install iOS example app on simulator
-        env:
-          IOS_MAESTRO_APP_DIR: ios-maestro-app
         run: bash ./scripts/install-ios-maestro-example-app-ci.sh
       - name: Run Maestro local network flows (iOS)
         run: |
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
           export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
-          xcrun simctl privacy "$MAESTRO_DEVICE" reset location app.capgo.wifi || true
           bash ./scripts/run-local-network-maestro.sh ios
       - name: Upload Maestro artifacts
         if: always()
