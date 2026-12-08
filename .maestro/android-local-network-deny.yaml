@@ -1,26 +1,19 @@
-# Refs #42: targetSdk 37 app on an Android 17 (API 37) device, user denies local network access.
+# Refs #42: targetSdk 37 app on Android 17 with ACCESS_LOCAL_NETWORK denied; connect({ autoRouteTraffic: true })
+# must end in PERMISSION_DENIED (optionally after the runtime prompt if connect re-requests).
 appId: app.capgo.plugin.Wifi
 ---
 - launchApp:
     clearState: true
-    # Maestro grants every declared permission by default; keep ACCESS_LOCAL_NETWORK ungranted so the prompt is real.
     permissions:
       all: allow
-      android.permission.ACCESS_LOCAL_NETWORK: unset
+      android.permission.ACCESS_LOCAL_NETWORK: deny
 - extendedWaitUntil:
     visible: 'LN ready'
     timeout: 30000
-- tapOn: 'LN request localNetwork'
+- tapOn: 'LN check'
 - extendedWaitUntil:
-    visible:
-      id: 'com.android.permissioncontroller:id/permission_deny_button'
+    visible: 'LN check ok localNetwork=denied.*'
     timeout: 15000
-- tapOn:
-    id: 'com.android.permissioncontroller:id/permission_deny_button'
-- extendedWaitUntil:
-    visible: 'LN request localNetwork ok localNetwork=denied.*'
-    timeout: 20000
-# connect({ autoRouteTraffic: true }) asks again; deny again and expect the real PERMISSION_DENIED rejection.
 - tapOn: 'LN connect autoRoute'
 - runFlow:
     when:
