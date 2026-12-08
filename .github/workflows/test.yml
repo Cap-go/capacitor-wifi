@@ -102,11 +102,16 @@ jobs:
         run: bash ./.github/scripts/verify-packed-example.sh ios
       - name: Build example app for Maestro (iOS)
         run: bash ./scripts/build-ios-maestro-simulator-app-ci.sh
+      - name: Archive iOS Maestro app bundle for upload
+        run: |
+          ditto -c -k --keepParent \
+            example-app/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app \
+            ios-maestro-App.zip
       - name: Upload iOS Maestro app artifact
         uses: actions/upload-artifact@v4
         with:
           name: ios-maestro-example-app
-          path: example-app/ios/DerivedData/Build/Products/Debug-iphonesimulator/App.app
+          path: ios-maestro-App.zip
           retention-days: 1
           compression-level: 9
   web:
@@ -242,6 +247,9 @@ jobs:
         with:
           name: ios-maestro-example-app
           path: ios-maestro-app
+      - name: Unpack iOS Maestro app bundle
+        run: |
+          unzip -q ios-maestro-app/ios-maestro-App.zip -d ios-maestro-app
       - name: Cache Maestro CLI
         uses: actions/cache@v6
         id: maestro-cache

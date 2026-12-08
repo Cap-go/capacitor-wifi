@@ -12,7 +12,7 @@ app_bundle="${1:-}"
 
 resolve_bundled_app_dir() {
   local dir="$1"
-  if [ ! -d "$dir" ] || [ ! -f "$dir/Info.plist" ] || [ ! -x "$dir/App" ]; then
+  if [ ! -d "$dir" ] || [ ! -f "$dir/Info.plist" ] || [ ! -f "$dir/App" ]; then
     return 1
   fi
   if [ "${dir##*/}" = "App.app" ]; then
@@ -48,8 +48,11 @@ fi
 
 if [ -z "$app_bundle" ] || [ ! -d "$app_bundle" ]; then
   echo "Simulator app bundle not found (searched ${artifact_dir} and example-app DerivedData)"
+  ls -la "$artifact_dir" 2>/dev/null || true
   exit 1
 fi
+
+chmod +x "$app_bundle/App" 2>/dev/null || true
 
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
 if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b; then
