@@ -54,6 +54,14 @@ fi
 
 chmod +x "$app_bundle/App" 2>/dev/null || true
 
+(
+  maestro_bin="${HOME}/.maestro/bin/maestro"
+  [ -x "$maestro_bin" ] || maestro_bin="$(command -v maestro || true)"
+  if [ -n "$maestro_bin" ]; then
+    "$maestro_bin" --version >/dev/null 2>&1 || true
+  fi
+) &
+
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
 if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b; then
   echo "Simulator bootstatus capped at 75s; continuing for Maestro."

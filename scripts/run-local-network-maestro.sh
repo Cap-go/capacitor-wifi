@@ -57,10 +57,21 @@ case "$platform" in
     ;;
   ios)
     device="${MAESTRO_DEVICE:-booted}"
-    for name in grant deny; do
-      xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
-      run_flow "ios-$name" "ios-local-network-$name.yaml"
-    done
+    xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
+    name="ios-local-network"
+    if (
+      cd "$out" &&
+        maestro ${MAESTRO_DEVICE:+--device "$MAESTRO_DEVICE"} test \
+          "$root/.maestro/ios-local-network-grant.yaml" \
+          "$root/.maestro/ios-local-network-deny.yaml" \
+          --format junit --output "$out/$name.xml" \
+          --debug-output "$out/$name-debug" >"$out/$name.log" 2>&1
+    ); then
+      echo "PASS $name"
+    else
+      echo "FAIL $name (see $out/$name.log)"
+      status=1
+    fi
     ;;
   *)
     echo "unknown platform: $platform"
