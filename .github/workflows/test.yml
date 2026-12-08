@@ -183,9 +183,12 @@ jobs:
       - name: Update Android SDK cmdline-tools (API 37 emulator)
         if: matrix.api-level == 37
         run: |
-          set -euo pipefail
+          set -eu
           SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          # yes exits 141 when sdkmanager closes the pipe; do not use pipefail here.
+          set +o pipefail
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "cmdline-tools;latest" > /dev/null
+          set -o pipefail
           if [ -d "$SDK/cmdline-tools/latest-2" ]; then
             rm -rf "$SDK/cmdline-tools/latest"
             mv "$SDK/cmdline-tools/latest-2" "$SDK/cmdline-tools/latest"
@@ -247,6 +250,8 @@ jobs:
       - name: Run Maestro local network flows (iOS)
         run: |
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
+          export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
+          xcrun simctl privacy "$MAESTRO_DEVICE" reset location app.capgo.wifi || true
           bash ./scripts/run-local-network-maestro.sh ios
       - name: Upload Maestro artifacts
         if: always()
