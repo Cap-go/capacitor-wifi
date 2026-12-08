@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Refs #42: run the local network permission Maestro flows in .maestro and collect logs and screenshots.
+# Refs #42: run local network permission Maestro flows; Android retries once after emulator cold start.
 #   scripts/run-local-network-maestro.sh android <apk-dir>
 #     <apk-dir> holds target37.apk (default build), target36.apk (-PexampleTargetSdk=36) and
 #     undeclared.apk (-PexampleOmitLocalNetwork=true). Needs an Android 17 (API 37) emulator on adb.
