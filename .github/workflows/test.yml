@@ -241,7 +241,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: ios-maestro-example-app
-          path: maestro-artifacts
+          path: ios-maestro-app
       - name: Cache Maestro CLI
         uses: actions/cache@v6
         id: maestro-cache
@@ -261,6 +261,8 @@ jobs:
           test -n "$IOS_SIMULATOR_UDID"
           echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
       - name: Install iOS example app on simulator
+        env:
+          IOS_MAESTRO_APP_DIR: ios-maestro-app
         run: bash ./scripts/install-ios-maestro-example-app-ci.sh
       - name: Run Maestro local network flows (iOS)
         run: |
