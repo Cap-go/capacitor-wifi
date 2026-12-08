@@ -20,10 +20,11 @@ run_flow() {
   local flow="$root/.maestro/$2"
   if (cd "$out" && maestro ${MAESTRO_DEVICE:+--device "$MAESTRO_DEVICE"} test "$flow" --format junit --output "$out/$name.xml" --debug-output "$out/$name-debug" >"$out/$name.log" 2>&1); then
     echo "PASS $name"
-  else
-    echo "FAIL $name (see $out/$name.log)"
-    status=1
+    return 0
   fi
+  echo "FAIL $name (see $out/$name.log)"
+  status=1
+  return 1
 }
 
 case "$platform" in
@@ -49,13 +50,17 @@ case "$platform" in
       adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} uninstall app.capgo.plugin.Wifi >/dev/null 2>&1 || true
       # Plain install on purpose: -g would pre-grant the runtime permissions under test.
       adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} install "$apk" >"$out/android-$name-install.log" 2>&1 || { echo "FAIL install $apk"; status=1; continue; }
+      sleep 3
       if [ "$sdk" -ge 37 ]; then
         # Uninstall does not always clear runtime grants; revoke so each flow starts clean.
         adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell pm revoke app.capgo.plugin.Wifi android.permission.ACCESS_LOCAL_NETWORK >/dev/null 2>&1 || true
         adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell pm revoke app.capgo.plugin.Wifi android.permission.ACCESS_FINE_LOCATION >/dev/null 2>&1 || true
         adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell pm revoke app.capgo.plugin.Wifi android.permission.ACCESS_COARSE_LOCATION >/dev/null 2>&1 || true
       fi
-      run_flow "android-$name" "android-local-network-$flow_name.yaml"
+      if ! run_flow "android-$name" "android-local-network-$flow_name.yaml"; then
+        sleep 8
+        run_flow "android-$name-retry" "android-local-network-$flow_name.yaml" || status=1
+      fi
     done
     ;;
   ios)
