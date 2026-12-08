@@ -58,7 +58,7 @@ case "$platform" in
   ios)
     device="${MAESTRO_DEVICE:-booted}"
     for name in grant deny; do
-      xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
+      xcrun simctl privacy "$device" reset all app.capgo.wifi >/dev/null 2>&1 || true
       run_flow "ios-$name" "ios-local-network-$name.yaml"
     done
     ;;
