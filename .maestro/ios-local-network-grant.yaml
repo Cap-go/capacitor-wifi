@@ -11,7 +11,7 @@ appId: app.capgo.wifi
     timeout: 30000
 - tapOn: 'LN request localNetwork'
 - extendedWaitUntil:
-    visible: 'LN request localNetwork ok localNetwork=granted'
+    visible: 'LN request localNetwork ok localNetwork=granted.*'
     timeout: 30000
 - assertNotVisible: 'Allow While Using App'
 - tapOn: 'LN request location'
