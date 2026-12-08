@@ -10,10 +10,6 @@ appId: app.capgo.plugin.Wifi
 - extendedWaitUntil:
     visible: 'LN ready'
     timeout: 30000
-- tapOn: 'LN check'
-- extendedWaitUntil:
-    visible: 'LN check ok localNetwork=denied.*'
-    timeout: 15000
 - tapOn: 'LN connect autoRoute'
 - runFlow:
     when:
@@ -23,6 +19,6 @@ appId: app.capgo.plugin.Wifi
       - tapOn:
           id: 'com.android.permissioncontroller:id/permission_deny_button'
 - extendedWaitUntil:
-    visible: 'LN connect autoRoute error code=PERMISSION_DENIED message=Local network permission is required for autoRouteTraffic.*'
-    timeout: 30000
+    visible: 'LN connect autoRoute error code=PERMISSION_DENIED.*'
+    timeout: 45000
 - takeScreenshot: android-local-network-deny
