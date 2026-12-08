@@ -7,7 +7,7 @@ if [ -z "${IOS_SIMULATOR_UDID:-}" ]; then
   exit 1
 fi
 
-artifact_dir="${IOS_MAESTRO_APP_DIR:-maestro-artifacts}"
+artifact_dir="${IOS_MAESTRO_APP_DIR:-ios-maestro-app}"
 app_bundle="${1:-}"
 
 resolve_bundled_app_dir() {
@@ -63,7 +63,7 @@ chmod +x "$app_bundle/App" 2>/dev/null || true
 ) &
 
 xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
-if ! perl -e 'alarm shift; exec @ARGV' 75 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b; then
-  echo "Simulator bootstatus capped at 75s; continuing for Maestro."
+if ! perl -e 'alarm shift; exec @ARGV' 45 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b; then
+  echo "Simulator bootstatus capped at 45s; continuing for Maestro."
 fi
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
