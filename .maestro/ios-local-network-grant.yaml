@@ -9,16 +9,21 @@ appId: app.capgo.wifi
 - extendedWaitUntil:
     visible: 'LN ready'
     timeout: 30000
+- tapOn: 'LN check'
+- extendedWaitUntil:
+    visible: 'LN check ok localNetwork=granted'
+    timeout: 30000
 - tapOn: 'LN request localNetwork'
 - extendedWaitUntil:
     visible: 'LN request localNetwork ok localNetwork=granted'
-    timeout: 15000
+    timeout: 30000
 - assertNotVisible: 'Allow While Using App'
 - tapOn: 'LN request location'
-- tapOn:
-    text: 'Allow While Using App'
-    optional: true
+- extendedWaitUntil:
+    visible: 'Allow While Using App'
+    timeout: 30000
+- tapOn: 'Allow While Using App'
 - extendedWaitUntil:
     visible: 'LN request location ok localNetwork=granted location=granted'
-    timeout: 15000
+    timeout: 30000
 - takeScreenshot: ios-local-network-grant
