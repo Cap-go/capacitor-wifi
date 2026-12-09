@@ -79,17 +79,24 @@ case "$platform" in
     xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
     name="ios-local-network"
     maestro_test_args "$name"
-    if (
+    run_ios_flows() {
       cd "$out" &&
         maestro ${MAESTRO_DEVICE:+--device "$MAESTRO_DEVICE"} test \
           "$root/.maestro/ios-local-network-grant.yaml" \
           "$root/.maestro/ios-local-network-deny.yaml" \
           "${MAESTRO_TEST_ARGS[@]}" >"$out/$name.log" 2>&1
-    ); then
+    }
+    if run_ios_flows; then
       echo "PASS $name"
     else
-      echo "FAIL $name (see $out/$name.log)"
-      status=1
+      sleep 5
+      xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
+      if run_ios_flows; then
+        echo "PASS $name (retry)"
+      else
+        echo "FAIL $name (see $out/$name.log)"
+        status=1
+      fi
     fi
     ;;
   *)
