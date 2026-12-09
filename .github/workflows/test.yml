@@ -279,10 +279,12 @@ jobs:
           BOOT_PID="$(cat "${RUNNER_TEMP}/ios-boot-wait.pid")"
           while kill -0 "$BOOT_PID" 2>/dev/null; do sleep 2; done
           bash ./scripts/install-ios-maestro-example-app-ci.sh
+          export PATH="$HOME/.maestro/bin:$PATH"
+          maestro --version >/dev/null
       - name: Run Maestro local network flows (iOS)
         run: |
           export MAESTRO_SKIP_IOS_BOOT_WAIT=1
-          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000
+          export MAESTRO_DRIVER_STARTUP_TIMEOUT=180000
           export MAESTRO_CLI_NO_ANALYTICS=1
           export MAESTRO_DISABLE_UPDATE_CHECK=1
           export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
