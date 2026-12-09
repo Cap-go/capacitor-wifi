@@ -15,10 +15,19 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 status=0
 
+maestro_test_args() {
+  local name="$1"
+  MAESTRO_TEST_ARGS=(--format junit --output "$out/$name.xml")
+  if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
+    MAESTRO_TEST_ARGS+=(--debug-output "$out/$name-debug")
+  fi
+}
+
 run_flow() {
   local name="$1"
   local flow="$root/.maestro/$2"
-  if (cd "$out" && maestro ${MAESTRO_DEVICE:+--device "$MAESTRO_DEVICE"} test "$flow" --format junit --output "$out/$name.xml" --debug-output "$out/$name-debug" >"$out/$name.log" 2>&1); then
+  maestro_test_args "$name"
+  if (cd "$out" && maestro ${MAESTRO_DEVICE:+--device "$MAESTRO_DEVICE"} test "$flow" "${MAESTRO_TEST_ARGS[@]}" >"$out/$name.log" 2>&1); then
     echo "PASS $name"
     return 0
   fi
@@ -64,10 +73,24 @@ case "$platform" in
     ;;
   ios)
     device="${MAESTRO_DEVICE:-booted}"
-    for flow in ios-local-network-grant ios-local-network-deny; do
-      xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
-      run_flow "ios-$flow" "$flow.yaml" || status=1
-    done
+    if [ "$device" != "booted" ] && [ "${MAESTRO_SKIP_IOS_BOOT_WAIT:-0}" != "1" ]; then
+      bash "$root/scripts/wait-ios-simulator-boot.sh" "$device" "${IOS_BOOTSTATUS_DEADLINE:-90}"
+    fi
+    xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
+    name="ios-local-network"
+    maestro_test_args "$name"
+    if (
+      cd "$out" &&
+        maestro ${MAESTRO_DEVICE:+--device "$MAESTRO_DEVICE"} test \
+          "$root/.maestro/ios-local-network-grant.yaml" \
+          "$root/.maestro/ios-local-network-deny.yaml" \
+          "${MAESTRO_TEST_ARGS[@]}" >"$out/$name.log" 2>&1
+    ); then
+      echo "PASS $name"
+    else
+      echo "FAIL $name (see $out/$name.log)"
+      status=1
+    fi
     ;;
   *)
     echo "unknown platform: $platform"

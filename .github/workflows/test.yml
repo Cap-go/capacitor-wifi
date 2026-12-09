@@ -242,6 +242,14 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v6
+      - name: Select simulator and start boot
+        run: |
+          set -euo pipefail
+          UDID="$(bash ./scripts/resolve-ios-maestro-simulator-udid.sh)"
+          echo "IOS_SIMULATOR_UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          bash ./scripts/wait-ios-simulator-boot.sh "$UDID" 90 &
+          echo $! > "${RUNNER_TEMP}/ios-boot-wait.pid"
       - name: Download iOS Maestro app artifact
         uses: actions/download-artifact@v4
         with:
@@ -254,26 +262,30 @@ jobs:
           path: ~/.maestro
           key: maestro-cli-2.12.1-${{ runner.os }}
       - name: Install Maestro CLI
-        if: steps.maestro-cache.outputs.cache-hit != 'true'
         run: |
+          if [ -x "$HOME/.maestro/bin/maestro" ]; then
+            echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+            exit 0
+          fi
           export MAESTRO_VERSION=2.12.1
           curl -fsSL "https://get.maestro.mobile.dev" | bash
-      - name: Add Maestro to PATH
-        run: echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
-      - name: Select iOS Simulator
-        run: |
-          IOS_SIMULATOR_UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
-          test -n "$IOS_SIMULATOR_UDID"
-          echo "IOS_SIMULATOR_UDID=$IOS_SIMULATOR_UDID" >> "$GITHUB_ENV"
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Install iOS example app on simulator
         env:
           IOS_MAESTRO_APP_DIR: ios-maestro-app
+          IOS_SKIP_SIMULATOR_BOOT: 1
         run: |
-          xcrun simctl shutdown all 2>/dev/null || true
+          set -euo pipefail
+          BOOT_PID="$(cat "${RUNNER_TEMP}/ios-boot-wait.pid")"
+          while kill -0 "$BOOT_PID" 2>/dev/null; do sleep 2; done
+          wait "$BOOT_PID"
           bash ./scripts/install-ios-maestro-example-app-ci.sh
       - name: Run Maestro local network flows (iOS)
         run: |
-          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
+          export MAESTRO_SKIP_IOS_BOOT_WAIT=1
+          export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000
+          export MAESTRO_CLI_NO_ANALYTICS=1
+          export MAESTRO_DISABLE_UPDATE_CHECK=1
           export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
           bash ./scripts/run-local-network-maestro.sh ios
       - name: Upload Maestro artifacts

@@ -54,16 +54,12 @@ fi
 
 chmod +x "$app_bundle/App" 2>/dev/null || true
 
-(
-  maestro_bin="${HOME}/.maestro/bin/maestro"
-  [ -x "$maestro_bin" ] || maestro_bin="$(command -v maestro || true)"
-  if [ -n "$maestro_bin" ]; then
-    "$maestro_bin" --version >/dev/null 2>&1 || true
+if [ "${IOS_SKIP_SIMULATOR_BOOT:-0}" != "1" ]; then
+  if [ "${MAESTRO_SKIP_IOS_BOOT_WAIT:-0}" = "1" ]; then
+    xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
+  else
+    bash "$(cd "$(dirname "$0")" && pwd)/wait-ios-simulator-boot.sh" "$IOS_SIMULATOR_UDID" "${IOS_BOOTSTATUS_DEADLINE:-90}"
   fi
-) &
-
-xcrun simctl boot "$IOS_SIMULATOR_UDID" 2>/dev/null || true
-if ! perl -e 'alarm shift; exec @ARGV' 45 xcrun simctl bootstatus "$IOS_SIMULATOR_UDID" -b; then
-  echo "Simulator bootstatus capped at 45s; continuing for Maestro."
 fi
+
 xcrun simctl install "$IOS_SIMULATOR_UDID" "$app_bundle"
