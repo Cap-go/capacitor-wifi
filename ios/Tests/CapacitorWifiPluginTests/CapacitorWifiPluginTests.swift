@@ -7,6 +7,7 @@ final class CapacitorWifiPluginTests: XCTestCase {
     private func makeCall(options: JSObject = [:]) -> CAPPluginCall {
         CAPPluginCall(
             callbackId: "test-\(UUID().uuidString)",
+            methodName: "requestPermissions",
             options: options,
             success: { _, _ in },
             error: { _ in }
@@ -41,10 +42,12 @@ final class CapacitorWifiPluginTests: XCTestCase {
         let expectation = expectation(description: "resolve localNetwork only")
         let call = CAPPluginCall(
             callbackId: "test-ln-only",
+            methodName: "requestPermissions",
             options: ["permissions": ["localNetwork"]],
             success: { result, _ in
-                let location = result?["location"] as? String
-                let localNetwork = result?["localNetwork"] as? String
+                let data = result?.data
+                let location = data?["location"] as? String
+                let localNetwork = data?["localNetwork"] as? String
                 XCTAssertNotNil(location)
                 XCTAssertEqual(localNetwork, "granted")
                 expectation.fulfill()
