@@ -278,7 +278,6 @@ jobs:
           set -euo pipefail
           BOOT_PID="$(cat "${RUNNER_TEMP}/ios-boot-wait.pid")"
           while kill -0 "$BOOT_PID" 2>/dev/null; do sleep 2; done
-          wait "$BOOT_PID"
           bash ./scripts/install-ios-maestro-example-app-ci.sh
       - name: Run Maestro local network flows (iOS)
         run: |
