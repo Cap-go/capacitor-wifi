@@ -36,7 +36,7 @@
   ],
   "scripts": {
     "verify": "npm run verify:ios && npm run verify:android && npm run verify:web",
-    "verify:ios": "xcodebuild -scheme CapgoCapacitorWifi -destination generic/platform=iOS build && xcodebuild test -scheme CapgoCapacitorWifi -destination 'platform=iOS Simulator,name=iPhone 16' -only-testing:CapacitorWifiPluginTests",
+    "verify:ios": "xcodebuild -scheme CapgoCapacitorWifi -destination generic/platform=iOS build && xcodebuild test -scheme CapgoCapacitorWifi -destination 'generic/platform=iOS Simulator' -only-testing:CapacitorWifiPluginTests",
     "verify:android": "cd android && ./gradlew clean build test && cd ..",
     "verify:web": "npm run build && node --test scripts/join-once-option.test.mjs",
     "lint": "npm run eslint && npm run prettier -- --check && npm run swiftlint -- lint",
