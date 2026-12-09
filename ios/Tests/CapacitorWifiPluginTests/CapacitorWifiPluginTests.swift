@@ -8,7 +8,7 @@ final class CapacitorWifiPluginTests: XCTestCase {
         options: JSObject = [:],
         callbackId: String = "test-\(UUID().uuidString)",
         success: @escaping (CAPPluginCallResult?, CAPPluginCall?) -> Void = { _, _ in },
-        error: @escaping (CAPPluginCallError) -> Void = { _ in }
+        error: @escaping (CAPPluginCallError?) -> Void = { _ in }
     ) -> CAPPluginCall {
         CAPPluginCall(
             callbackId: callbackId,
@@ -56,8 +56,8 @@ final class CapacitorWifiPluginTests: XCTestCase {
                 XCTAssertEqual(localNetwork, "granted")
                 expectation.fulfill()
             },
-            error: { _ in
-                XCTFail("expected resolve")
+            error: { err in
+                XCTFail("expected resolve, got \(String(describing: err))")
             }
         )
         plugin.requestPermissions(call)
