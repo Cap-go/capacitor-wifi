@@ -259,9 +259,9 @@ jobs:
         uses: actions/cache@v6
         id: maestro-cache
         with:
-          path: ~/.maestro
+          path: ~/.maestro/bin
           key: maestro-cli-2.12.1-${{ runner.os }}
-      - name: Install Maestro CLI
+      - name: Ensure Maestro CLI is on PATH
         run: |
           if [ -x "$HOME/.maestro/bin/maestro" ]; then
             echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"

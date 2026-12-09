@@ -357,7 +357,8 @@ public class CapacitorWifiPlugin extends Plugin {
                 );
                 return;
             }
-            // Reserve the slot early so permission prompts cannot overlap with another connect().
+            // Reserve the slot and retire stale NetworkCallbacks before any async permission work.
+            connectAttemptGeneration.invalidateMonitoring();
             activeConnectCall = call;
             connectCompleted = new AtomicBoolean(false);
         }
@@ -1204,7 +1205,9 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void invalidateStaleConnectMonitoring() {
-        connectAttemptGeneration.invalidateMonitoring();
+        synchronized (connectLock) {
+            connectAttemptGeneration.invalidateMonitoring();
+        }
         clearSsidVerification();
         synchronized (ssidCaptureLock) {
             networkCallbackCapturedSsidGeneration = -1;
@@ -1271,8 +1274,9 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private int beginConnectAttempt(PluginCall call, String ssid, Boolean autoRouteTraffic, int timeoutMs) {
-        int generation = connectAttemptGeneration.beginAttempt();
+        final int generation;
         synchronized (connectLock) {
+            generation = connectAttemptGeneration.beginAttempt();
             activeConnectCall = call;
             if (connectCompleted == null) {
                 connectCompleted = new AtomicBoolean(false);
@@ -1435,13 +1439,12 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void completeConnectSuccess(int generation, @Nullable Network network, boolean keepCallbackOnSuccess) {
-        if (!isCurrentConnectAttempt(generation)) {
-            return;
-        }
-
         PluginCall call;
         Boolean autoRouteTraffic;
         synchronized (connectLock) {
+            if (!connectAttemptGeneration.isCurrent(generation)) {
+                return;
+            }
             if (connectCompleted == null || !connectCompleted.compareAndSet(false, true)) {
                 return;
             }
@@ -1494,12 +1497,11 @@ public class CapacitorWifiPlugin extends Plugin {
         @Nullable String nativeMessage,
         boolean cleanupNetworkCallback
     ) {
-        if (!isCurrentConnectAttempt(generation)) {
-            return;
-        }
-
         PluginCall call;
         synchronized (connectLock) {
+            if (!connectAttemptGeneration.isCurrent(generation)) {
+                return;
+            }
             if (connectCompleted == null || !connectCompleted.compareAndSet(false, true)) {
                 return;
             }

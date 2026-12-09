@@ -302,7 +302,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         call.resolve(["location": status, "localNetwork": "granted"])
     }
 
-    private func requestedPermissionNames(from call: CAPPluginCall) -> [String]? {
+    func requestedPermissionNames(from call: CAPPluginCall) -> [String]? {
         if let permissions = call.getArray("permissions", String.self) {
             return permissions
         }
@@ -321,7 +321,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         return nil
     }
 
-    private func shouldRequestLocationPermission(for call: CAPPluginCall) -> Bool {
+    func shouldRequestLocationPermission(for call: CAPPluginCall) -> Bool {
         if let permissions = requestedPermissionNames(from: call) {
             if permissions.isEmpty {
                 return true
@@ -335,19 +335,17 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     @objc override public func requestPermissions(_ call: CAPPluginCall) {
-        let status = getLocationPermissionStatus()
-
         if !shouldRequestLocationPermission(for: call) {
             checkPermissions(call)
             return
         }
 
-        if status != "prompt" {
-            checkPermissions(call)
-            return
-        }
-
         let promptForLocation: () -> Void = {
+            let status = self.getLocationPermissionStatus()
+            if status != "prompt" {
+                call.resolve(["location": status, "localNetwork": "granted"])
+                return
+            }
             self.permissionCalls.append(call)
             if self.permissionCalls.count > 1 {
                 return
