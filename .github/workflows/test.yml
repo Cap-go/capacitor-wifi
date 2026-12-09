@@ -250,11 +250,6 @@ jobs:
           xcrun simctl boot "$UDID" 2>/dev/null || true
           bash ./scripts/wait-ios-simulator-boot.sh "$UDID" 90 &
           echo $! > "${RUNNER_TEMP}/ios-boot-wait.pid"
-      - name: Download iOS Maestro app artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ios-maestro-example-app
-          path: ios-maestro-app
       - name: Cache Maestro CLI
         uses: actions/cache@v6
         id: maestro-cache
@@ -263,15 +258,29 @@ jobs:
             ~/.maestro/bin
             ~/.maestro/lib
           key: maestro-cli-2.12.1-${{ runner.os }}-binlib
+      - name: Begin Maestro install if cache missed
+        if: steps.maestro-cache.outputs.cache-hit != 'true'
+        run: |
+          export MAESTRO_VERSION=2.12.1
+          curl -fsSL "https://get.maestro.mobile.dev" | bash &
+          echo $! > "${RUNNER_TEMP}/maestro-install.pid"
+      - name: Download iOS Maestro app artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ios-maestro-example-app
+          path: ios-maestro-app
       - name: Ensure Maestro CLI is on PATH
         run: |
-          export PATH="$HOME/.maestro/bin:$PATH"
-          if maestro --version >/dev/null 2>&1; then
-            echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
-            exit 0
+          set -euo pipefail
+          if [ -f "${RUNNER_TEMP}/maestro-install.pid" ]; then
+            wait "$(cat "${RUNNER_TEMP}/maestro-install.pid")"
           fi
-          export MAESTRO_VERSION=2.12.1
-          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          export PATH="$HOME/.maestro/bin:$PATH"
+          if ! maestro --version >/dev/null 2>&1; then
+            export MAESTRO_VERSION=2.12.1
+            curl -fsSL "https://get.maestro.mobile.dev" | bash
+          fi
+          maestro --version >/dev/null
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Install iOS example app on simulator
         env:
