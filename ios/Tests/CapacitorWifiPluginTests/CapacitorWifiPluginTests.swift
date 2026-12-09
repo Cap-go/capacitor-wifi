@@ -4,14 +4,19 @@ import XCTest
 
 final class CapacitorWifiPluginTests: XCTestCase {
 
-    private func makeCall(options: JSObject = [:]) -> CAPPluginCall {
+    private func makeCall(
+        options: JSObject = [:],
+        callbackId: String = "test-\(UUID().uuidString)",
+        success: @escaping (CAPPluginCallResult?, CAPPluginCall?) -> Void = { _, _ in },
+        error: @escaping (CAPPluginCallError) -> Void = { _ in }
+    ) -> CAPPluginCall {
         CAPPluginCall(
-            callbackId: "test-\(UUID().uuidString)",
+            callbackId: callbackId,
             methodName: "requestPermissions",
             options: options,
-            success: { _, _ in },
-            error: { _ in }
-        )
+            success: success,
+            error: error
+        )!
     }
 
     func testShouldRequestLocationPermission_localNetworkOnly_isFalse() {
@@ -40,10 +45,9 @@ final class CapacitorWifiPluginTests: XCTestCase {
     func testRequestPermissions_localNetworkOnly_resolvesWithoutQueueingLocationPrompt() {
         let plugin = CapacitorWifiPlugin()
         let expectation = expectation(description: "resolve localNetwork only")
-        let call = CAPPluginCall(
-            callbackId: "test-ln-only",
-            methodName: "requestPermissions",
+        let call = makeCall(
             options: ["permissions": ["localNetwork"]],
+            callbackId: "test-ln-only",
             success: { result, _ in
                 let data = result?.data
                 let location = data?["location"] as? String
