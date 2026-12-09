@@ -8,7 +8,7 @@ final class CapacitorWifiPluginTests: XCTestCase {
         options: JSObject = [:],
         callbackId: String = "test-\(UUID().uuidString)",
         success: @escaping (CAPPluginCallResult?, CAPPluginCall?) -> Void = { _, _ in },
-        error: @escaping (CAPPluginCallError) -> Void = { _ in }
+        error: @escaping (CAPPluginCallError?) -> Void = { _ in }
     ) -> CAPPluginCall {
         CAPPluginCall(
             callbackId: callbackId,
