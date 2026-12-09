@@ -23,7 +23,6 @@ run_flow() {
     return 0
   fi
   echo "FAIL $name (see $out/$name.log)"
-  status=1
   return 1
 }
 
@@ -67,7 +66,7 @@ case "$platform" in
     device="${MAESTRO_DEVICE:-booted}"
     for flow in ios-local-network-grant ios-local-network-deny; do
       xcrun simctl privacy "$device" reset location app.capgo.wifi >/dev/null 2>&1 || true
-      run_flow "ios-$flow" "$flow.yaml"
+      run_flow "ios-$flow" "$flow.yaml" || status=1
     done
     ;;
   *)
