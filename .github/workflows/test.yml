@@ -258,12 +258,6 @@ jobs:
             ~/.maestro/bin
             ~/.maestro/lib
           key: maestro-cli-2.12.1-${{ runner.os }}-binlib
-      - name: Begin Maestro install if cache missed
-        if: steps.maestro-cache.outputs.cache-hit != 'true'
-        run: |
-          export MAESTRO_VERSION=2.12.1
-          curl -fsSL "https://get.maestro.mobile.dev" | bash &
-          echo $! > "${RUNNER_TEMP}/maestro-install.pid"
       - name: Download iOS Maestro app artifact
         uses: actions/download-artifact@v4
         with:
@@ -272,14 +266,13 @@ jobs:
       - name: Ensure Maestro CLI is on PATH
         run: |
           set -euo pipefail
-          if [ -f "${RUNNER_TEMP}/maestro-install.pid" ]; then
-            wait "$(cat "${RUNNER_TEMP}/maestro-install.pid")"
-          fi
           export PATH="$HOME/.maestro/bin:$PATH"
-          if ! maestro --version >/dev/null 2>&1; then
-            export MAESTRO_VERSION=2.12.1
-            curl -fsSL "https://get.maestro.mobile.dev" | bash
+          if maestro --version >/dev/null 2>&1; then
+            echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+            exit 0
           fi
+          export MAESTRO_VERSION=2.12.1
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
           maestro --version >/dev/null
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - name: Install iOS example app on simulator
