@@ -259,11 +259,14 @@ jobs:
         uses: actions/cache@v6
         id: maestro-cache
         with:
-          path: ~/.maestro/bin
-          key: maestro-cli-2.12.1-${{ runner.os }}
+          path: |
+            ~/.maestro/bin
+            ~/.maestro/lib
+          key: maestro-cli-2.12.1-${{ runner.os }}-binlib
       - name: Ensure Maestro CLI is on PATH
         run: |
-          if [ -x "$HOME/.maestro/bin/maestro" ]; then
+          export PATH="$HOME/.maestro/bin:$PATH"
+          if maestro --version >/dev/null 2>&1; then
             echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
             exit 0
           fi
