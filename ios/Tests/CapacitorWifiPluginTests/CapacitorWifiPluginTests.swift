@@ -45,9 +45,15 @@ final class CapacitorWifiPluginTests: XCTestCase {
             methodName: "requestPermissions",
             options: ["permissions": ["localNetwork"]],
             success: { result, _ in
+<<<<<<< HEAD
                 let payload = result?.data as? [String: Any]
                 let location = payload?["location"] as? String
                 let localNetwork = payload?["localNetwork"] as? String
+=======
+                let data = result?.data
+                let location = data?["location"] as? String
+                let localNetwork = data?["localNetwork"] as? String
+>>>>>>> 074d6d6c1098da579f5d1a05f1731648d5427711
                 XCTAssertNotNil(location)
                 XCTAssertEqual(localNetwork, "granted")
                 expectation.fulfill()
