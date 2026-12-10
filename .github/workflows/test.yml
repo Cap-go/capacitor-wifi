@@ -213,6 +213,9 @@ jobs:
           set -o pipefail
       - name: Run Maestro local network flows (Android API ${{ matrix.api-level }})
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: '120000'
+          MAESTRO_CLI_NO_ANALYTICS: '1'
         with:
           api-level: ${{ matrix.emulator-api-level }}
           target: google_apis
@@ -222,7 +225,6 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
           script: |
             timeout 300 bash -c 'until adb shell service check package 2>/dev/null | grep -q found; do sleep 2; done'
-            export MAESTRO_DRIVER_STARTUP_TIMEOUT=120000 MAESTRO_CLI_NO_ANALYTICS=1
             bash ./scripts/run-local-network-maestro.sh android "$GITHUB_WORKSPACE/maestro-apks"
       - name: Upload Maestro artifacts
         if: always()
