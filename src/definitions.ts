@@ -773,7 +773,7 @@ export interface PermissionStatus {
    *
    * @since 9.1.0
    */
-  localNetwork?: PermissionState;
+  localNetwork?: PermissionState | 'prompt-with-rationale';
 }
 
 /**

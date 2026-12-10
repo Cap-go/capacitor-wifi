@@ -316,7 +316,12 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
             return permissions
         }
         if let permissions = raw as? [Any] {
-            return permissions.compactMap { $0 as? String }
+            let names = permissions.compactMap { $0 as? String }
+            // A nonempty array with no string names (for example [42]) is unparseable, not an explicit empty list.
+            if names.isEmpty && !permissions.isEmpty {
+                return nil
+            }
+            return names
         }
         return nil
     }

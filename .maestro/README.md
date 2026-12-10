@@ -9,7 +9,7 @@ plugin is missing.
 | `android-local-network-grant.yaml` | Android 17 (API 37) emulator | default (targetSdk 37, declares `ACCESS_LOCAL_NETWORK`) | prompt, allow, state `granted`, connect gets past the permission gate |
 | `android-local-network-deny.yaml` | Android 17 (API 37) emulator | default | launch with `ACCESS_LOCAL_NETWORK` denied, connect rejects `PERMISSION_DENIED` |
 | `android-local-network-target36.yaml` | Android 17 (API 37) emulator | `-PexampleTargetSdk=36` | no prompt, `granted`, connect does not reject with `PERMISSION_DENIED` |
-| `android-local-network-below-api37.yaml` | Android 16 (API 36) or lower | default and `-PexampleOmitLocalNetwork=true` | no prompt, `granted`, connect works |
+| `android-local-network-below-api37.yaml` | Android 16 (API 36) or lower | default and `-PexampleOmitLocalNetwork=true` | no prompt, `granted`, connect works (API 26-28: legacy connect, no Wi-Fi dialog, runner passes `-e LEGACY_CONNECT=true`) |
 | `android-local-network-undeclared.yaml` | Android 17 (API 37) emulator | `-PexampleOmitLocalNetwork=true` | no prompt, `denied`, connect rejects naming the missing manifest entry |
 | `ios-local-network-grant.yaml` | iOS simulator | default | `localNetwork` alone never prompts, location allow gives `granted` |
 | `ios-local-network-deny.yaml` | iOS simulator | default | location deny gives `denied`, `localNetwork` stays `granted` |

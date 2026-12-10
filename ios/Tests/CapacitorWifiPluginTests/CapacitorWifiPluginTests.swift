@@ -37,6 +37,29 @@ final class CapacitorWifiPluginTests: XCTestCase {
         XCTAssertFalse(plugin.shouldRequestLocationPermission(for: call))
     }
 
+    func testShouldRequestLocationPermission_nonStringPermissionsArray_isFalse() {
+        let plugin = CapacitorWifiPlugin()
+        let nonStrings: [Int] = [42]
+        let call = makeCall(options: ["permissions": nonStrings])
+        XCTAssertNil(plugin.requestedPermissionNames(from: call))
+        XCTAssertFalse(plugin.shouldRequestLocationPermission(for: call))
+    }
+
+    func testShouldRequestLocationPermission_emptyPermissionsArray_isTrue() {
+        let plugin = CapacitorWifiPlugin()
+        let empty: [String] = []
+        let call = makeCall(options: ["permissions": empty])
+        XCTAssertTrue(plugin.shouldRequestLocationPermission(for: call))
+    }
+
+    func testShouldRequestLocationPermission_mixedPermissionsArray_usesStringNames() {
+        let plugin = CapacitorWifiPlugin()
+        let withLocation: [Any] = [42, "location"]
+        let withoutLocation: [Any] = [42, "localNetwork"]
+        XCTAssertTrue(plugin.shouldRequestLocationPermission(for: makeCall(options: ["permissions": withLocation])))
+        XCTAssertFalse(plugin.shouldRequestLocationPermission(for: makeCall(options: ["permissions": withoutLocation])))
+    }
+
     func testShouldRequestLocationPermission_omittedPermissions_isTrue() {
         let plugin = CapacitorWifiPlugin()
         XCTAssertTrue(plugin.shouldRequestLocationPermission(for: makeCall()))

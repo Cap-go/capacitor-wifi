@@ -18,6 +18,10 @@ status=0
 maestro_test_args() {
   local name="$1"
   MAESTRO_TEST_ARGS=(--format junit --output "$out/$name.xml")
+  # API 26-28 connect() uses connectLegacy(): no Wi-Fi network request dialog to wait for.
+  if [ "${LEGACY_CONNECT:-false}" = "true" ]; then
+    MAESTRO_TEST_ARGS+=(-e LEGACY_CONNECT=true)
+  fi
   if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     MAESTRO_TEST_ARGS+=(--debug-output "$out/$name-debug")
   fi
@@ -43,6 +47,10 @@ case "$platform" in
     timeout 300 bash -c 'until "${@}" shell service check package 2>/dev/null | grep -q found; do sleep 2; done' _ "${adb_pkg[@]}"
     sdk="$(adb ${MAESTRO_DEVICE:+-s "$MAESTRO_DEVICE"} shell getprop ro.build.version.sdk | tr -d '\r')"
     echo "Android emulator API level: $sdk"
+    LEGACY_CONNECT=false
+    if [ "$sdk" -lt 29 ]; then
+      LEGACY_CONNECT=true
+    fi
     if [ "$sdk" -ge 37 ]; then
       # Run deny before grant so a prior grant cannot leave ACCESS_LOCAL_NETWORK granted on API 37.
       entries="deny:target37 grant:target37 target36:target36 undeclared:undeclared"

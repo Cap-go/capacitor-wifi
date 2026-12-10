@@ -68,6 +68,8 @@ public class CapacitorWifiPlugin extends Plugin {
         "android.permission.ACCESS_LOCAL_NETWORK is not declared in the app AndroidManifest.xml. " +
         "Apps targeting API 37+ must declare it to use autoRouteTraffic on Android 17+.";
 
+    private static final String PERMISSION_RESULT_CALLBACK = "permissionResultCallback";
+
     private final String pluginVersion = "9.0.1";
 
     private WifiManager wifiManager;
@@ -110,6 +112,15 @@ public class CapacitorWifiPlugin extends Plugin {
     private final AtomicInteger localNetworkPermissionEpoch = new AtomicInteger(0);
     // Epoch captured by each pending localNetwork permission request, keyed by the connect call id.
     private final Map<String, Integer> localNetworkPermissionEpochByCallId = new HashMap<>();
+
+    // Capacitor keeps one FIFO of saved permission calls per plugin, and Android can deliver a later launch's
+    // already-granted result before an earlier one. Launch one permission request at a time so the result that
+    // arrives always belongs to the FIFO head (for example connect() waiting for localNetwork must not be mixed
+    // up with a concurrent requestPermissions({ permissions: ['location'] })).
+    private final PermissionLaunchQueue permissionLaunchQueue = new PermissionLaunchQueue();
+
+    @Nullable
+    private volatile String inFlightPermissionCallback;
 
     // Lock for thread-safe access to boundNetwork
 
@@ -158,6 +169,77 @@ public class CapacitorWifiPlugin extends Plugin {
         }
         call.getData().put("permissions", new JSArray(remaining));
         super.requestPermissions(call);
+    }
+
+    @Override
+    protected void requestPermissionForAliases(@NonNull String[] aliases, @NonNull PluginCall call, @NonNull String callbackName) {
+        if (aliases.length == 0) {
+            super.requestPermissionForAliases(aliases, call, callbackName);
+            return;
+        }
+        permissionLaunchQueue.enqueue(() -> {
+            inFlightPermissionCallback = callbackName;
+            try {
+                super.requestPermissionForAliases(aliases, call, PERMISSION_RESULT_CALLBACK);
+            } catch (RuntimeException e) {
+                inFlightPermissionCallback = null;
+                throw e;
+            }
+        });
+    }
+
+    /**
+     * Single permission result entry point. Every permission launch of this plugin goes through it, one at a
+     * time, and the result is handed to the callback that asked for it.
+     */
+    @PermissionCallback
+    private void permissionResultCallback(@Nullable PluginCall call) {
+        String callbackName = inFlightPermissionCallback;
+        inFlightPermissionCallback = null;
+        try {
+            // call is null when the saved call was released while the dialog was open (for example disconnect()
+            // settled a connect that was waiting for localNetwork): there is nobody to resume.
+            if (call != null && callbackName != null) {
+                dispatchPermissionResult(callbackName, call);
+            }
+        } finally {
+            permissionLaunchQueue.complete();
+        }
+    }
+
+    private void dispatchPermissionResult(String callbackName, PluginCall call) {
+        switch (callbackName) {
+            case "addNetworkCallback":
+                addNetworkCallback(call);
+                break;
+            case "connectCallback":
+                connectCallback(call);
+                break;
+            case "connectModernAfterLocalNetworkCallback":
+                connectModernAfterLocalNetworkCallback(call);
+                break;
+            case "getAvailableNetworksCallback":
+                getAvailableNetworksCallback(call);
+                break;
+            case "getRssiCallback":
+                getRssiCallback(call);
+                break;
+            case "getSsidCallback":
+                getSsidCallback(call);
+                break;
+            case "getWifiInfoCallback":
+                getWifiInfoCallback(call);
+                break;
+            case "startScanCallback":
+                startScanCallback(call);
+                break;
+            case "checkPermissions":
+                checkPermissions(call);
+                break;
+            default:
+                call.reject("Unknown permission callback: " + callbackName);
+                break;
+        }
     }
 
     private boolean requiresLocalNetworkPermissionForAutoRoute() {
@@ -1084,7 +1166,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void addNetworkCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             addNetworkLegacy(call);
@@ -1093,7 +1174,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void connectCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             connectLegacy(call);
@@ -1102,7 +1182,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void connectModernAfterLocalNetworkCallback(PluginCall call) {
         if (call == null) {
             // disconnect() settled this connect while the dialog was open and Capacitor released the call.
@@ -1138,7 +1217,6 @@ public class CapacitorWifiPlugin extends Plugin {
         connectModern(call);
     }
 
-    @PermissionCallback
     private void getAvailableNetworksCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getAvailableNetworks(call);
@@ -1147,7 +1225,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void getRssiCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getRssi(call);
@@ -1156,7 +1233,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void getSsidCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getSsid(call);
@@ -1165,7 +1241,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void getWifiInfoCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getWifiInfo(call);
@@ -1174,7 +1249,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void startScanCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             startScan(call);
