@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 /**
  * Removes pending connect {@link android.os.Handler} callbacks without tying tests to Android stubs.
  */
+/** Connect {@link android.os.Handler} runnables torn down on destroy. */
 final class ConnectHandlerTasks {
 
     interface CallbackRemover {
