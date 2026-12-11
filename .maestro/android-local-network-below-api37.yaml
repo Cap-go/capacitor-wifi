@@ -1,0 +1,45 @@
+# Refs #42: default build (targetSdk 37) on a device below Android 17 (API 36 or lower).
+# ACCESS_LOCAL_NETWORK does not exist there: the plugin must never prompt and connect must not be blocked.
+appId: app.capgo.plugin.Wifi
+# LEGACY_CONNECT=true is passed by scripts/run-local-network-maestro.sh on API 26-28, where connect() uses
+# connectLegacy() and Android shows no Wi-Fi network request dialog.
+env:
+  LEGACY_CONNECT: 'false'
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'LN ready'
+    timeout: 30000
+- tapOn: 'LN check'
+- extendedWaitUntil:
+    visible: 'LN check ok localNetwork=granted.*'
+    timeout: 15000
+- tapOn: 'LN request localNetwork'
+- extendedWaitUntil:
+    visible: 'LN request localNetwork ok localNetwork=granted.*'
+    timeout: 15000
+- assertNotVisible:
+    id: 'com.android.permissioncontroller:id/permission_allow_button'
+- tapOn: 'LN connect autoRoute'
+- runFlow:
+    when:
+      true: ${LEGACY_CONNECT == 'true'}
+    commands:
+      # API 26-28: connect() reconnects directly, so only the plugin result can be asserted.
+      - extendedWaitUntil:
+          visible: 'LN connect autoRoute ok connected ssid=AndroidWifi'
+          timeout: 60000
+- runFlow:
+    when:
+      true: ${LEGACY_CONNECT != 'true'}
+    commands:
+      # API 29+: the system Wi-Fi request dialog (not a permission prompt) proves connect got past the permission gate.
+      - extendedWaitUntil:
+          visible: 'Connect to device'
+          timeout: 30000
+      - tapOn: 'Connect'
+      - extendedWaitUntil:
+          visible: 'LN connect autoRoute ok connected ssid=AndroidWifi'
+          timeout: 60000
+- takeScreenshot: android-local-network-below-api37

@@ -6,6 +6,10 @@ def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
 def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
+// Local network permission e2e (Refs #42): -PexampleTargetSdk=36 builds the legacy targetSdk path and
+// -PexampleOmitLocalNetwork=true builds a targetSdk 37 app without ACCESS_LOCAL_NETWORK in its manifest.
+def exampleTargetSdk = (project.findProperty('exampleTargetSdk') ?: rootProject.ext.targetSdkVersion) as int
+def exampleOmitLocalNetwork = exampleTargetSdk < 37 || project.findProperty('exampleOmitLocalNetwork') == 'true'
 
 android {
     namespace = "app.capgo.plugin.Wifi"
@@ -13,6 +17,7 @@ android {
     defaultConfig {
         applicationId = "app.capgo.plugin.Wifi"
         minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion exampleTargetSdk
         versionCode = 1
         versionName = "1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -21,6 +26,9 @@ android {
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    if (exampleOmitLocalNetwork) {
+        sourceSets.debug.manifest.srcFile 'src/withoutLocalNetwork/AndroidManifest.xml'
     }
     buildTypes {
         release {

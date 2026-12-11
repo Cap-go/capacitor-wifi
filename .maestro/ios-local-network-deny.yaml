@@ -1,0 +1,23 @@
+# Refs #42: iOS location denied, localNetwork still reported as granted.
+appId: app.capgo.wifi
+---
+- launchApp:
+    clearState: true
+    permissions:
+      location: unset
+- extendedWaitUntil:
+    visible: 'LN ready'
+    timeout: 30000
+- tapOn: 'LN request location'
+- extendedWaitUntil:
+    visible: "Don’t Allow"
+    timeout: 15000
+- tapOn: "Don’t Allow"
+- extendedWaitUntil:
+    visible: 'LN request location ok localNetwork=granted location=denied'
+    timeout: 15000
+- tapOn: 'LN check'
+- extendedWaitUntil:
+    visible: 'LN check ok localNetwork=granted location=denied'
+    timeout: 15000
+- takeScreenshot: ios-local-network-deny

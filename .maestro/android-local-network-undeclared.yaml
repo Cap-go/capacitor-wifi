@@ -1,0 +1,24 @@
+# Refs #42: targetSdk 37 app built with -PexampleOmitLocalNetwork=true (no ACCESS_LOCAL_NETWORK in the manifest)
+# on an Android 17 (API 37) device. The plugin must report it clearly and not crash or prompt.
+appId: app.capgo.plugin.Wifi
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: 'LN ready'
+    timeout: 30000
+- tapOn: 'LN check'
+- extendedWaitUntil:
+    visible: 'LN check ok localNetwork=denied.*'
+    timeout: 15000
+- tapOn: 'LN request localNetwork'
+- extendedWaitUntil:
+    visible: 'LN request localNetwork ok localNetwork=denied.*'
+    timeout: 15000
+- assertNotVisible:
+    id: 'com.android.permissioncontroller:id/permission_allow_button'
+- tapOn: 'LN connect autoRoute'
+- extendedWaitUntil:
+    visible: 'LN connect autoRoute error code=PERMISSION_DENIED message=android.permission.ACCESS_LOCAL_NETWORK is not declared.*'
+    timeout: 15000
+- takeScreenshot: android-local-network-undeclared

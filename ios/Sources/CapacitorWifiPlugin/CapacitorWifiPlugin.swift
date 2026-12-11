@@ -299,23 +299,69 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
 
     @objc override public func checkPermissions(_ call: CAPPluginCall) {
         let status = getLocationPermissionStatus()
-        call.resolve(["location": status])
+        call.resolve(["location": status, "localNetwork": "granted"])
+    }
+
+    func requestedPermissionNames(from call: CAPPluginCall) -> [String]? {
+        if let permissions = call.getArray("permissions", String.self) {
+            return permissions
+        }
+        if let permissions = call.getArray("permissions") as? [String] {
+            return permissions
+        }
+        guard let raw = call.options["permissions"] else {
+            return nil
+        }
+        if let permissions = raw as? [String] {
+            return permissions
+        }
+        if let permissions = raw as? [Any] {
+            let names = permissions.compactMap { $0 as? String }
+            // A nonempty array with no string names (for example [42]) is unparseable, not an explicit empty list.
+            if names.isEmpty && !permissions.isEmpty {
+                return nil
+            }
+            return names
+        }
+        return nil
+    }
+
+    func shouldRequestLocationPermission(for call: CAPPluginCall) -> Bool {
+        if let permissions = requestedPermissionNames(from: call) {
+            if permissions.isEmpty {
+                return true
+            }
+            return permissions.contains("location")
+        }
+        if call.options.keys.contains("permissions") {
+            return false
+        }
+        return true
     }
 
     @objc override public func requestPermissions(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
+        if !shouldRequestLocationPermission(for: call) {
+            checkPermissions(call)
+            return
+        }
+
+        let promptForLocation: () -> Void = {
             let status = self.getLocationPermissionStatus()
             if status != "prompt" {
-                call.resolve(["location": status])
+                call.resolve(["location": status, "localNetwork": "granted"])
                 return
             }
-
             self.permissionCalls.append(call)
             if self.permissionCalls.count > 1 {
                 return
             }
-
             self.locationManager?.requestWhenInUseAuthorization()
+        }
+
+        if Thread.isMainThread {
+            promptForLocation()
+        } else {
+            DispatchQueue.main.async(execute: promptForLocation)
         }
     }
 
@@ -550,7 +596,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     private func getLocationPermissionStatus() -> String {
-        let manager = CLLocationManager()
+        let manager = locationManager ?? CLLocationManager()
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             return "granted"
@@ -591,7 +637,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         let pendingCalls = permissionCalls
         permissionCalls.removeAll()
         for pendingCall in pendingCalls {
-            pendingCall.resolve(["location": status])
+            pendingCall.resolve(["location": status, "localNetwork": "granted"])
         }
     }
 }

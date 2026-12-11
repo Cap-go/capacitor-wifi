@@ -7,6 +7,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -42,19 +44,34 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONException;
 
 @CapacitorPlugin(
     name = "CapacitorWifi",
     permissions = {
-        @Permission(alias = "location", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION })
+        @Permission(alias = "location", strings = { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION }),
+        @Permission(alias = LocalNetworkPermissionPolicy.ALIAS, strings = { LocalNetworkPermissionPolicy.PERMISSION })
     }
 )
 public class CapacitorWifiPlugin extends Plugin {
+
+    private static final String LOCAL_NETWORK_DENIED_MESSAGE =
+        "Local network permission is required for autoRouteTraffic when the app targets API 37+ on Android 17+.";
+    private static final String LOCAL_NETWORK_UNDECLARED_MESSAGE =
+        "android.permission.ACCESS_LOCAL_NETWORK is not declared in the app AndroidManifest.xml. " +
+        "Apps targeting API 37+ must declare it to use autoRouteTraffic on Android 17+.";
+
+    private static final String PERMISSION_RESULT_CALLBACK = "permissionResultCallback";
 
     private final String pluginVersion = "9.0.1";
 
@@ -73,7 +90,7 @@ public class CapacitorWifiPlugin extends Plugin {
     private static final long SSID_VERIFY_POLL_MS = 500;
 
     private final Object connectLock = new Object();
-    private final AtomicInteger connectGeneration = new AtomicInteger(0);
+    private final ConnectAttemptGeneration connectAttemptGeneration = new ConnectAttemptGeneration();
     private final Handler connectHandler = new Handler(Looper.getMainLooper());
     private PluginCall activeConnectCall;
     private AtomicBoolean connectCompleted;
@@ -95,12 +112,186 @@ public class CapacitorWifiPlugin extends Plugin {
     @Nullable
     private Network modernConnectNetwork;
 
+    private final AtomicInteger localNetworkPermissionEpoch = new AtomicInteger(0);
+    // Epoch captured by each pending localNetwork permission request, keyed by the connect call id.
+    private final Map<String, Integer> localNetworkPermissionEpochByCallId = new HashMap<>();
+
+    // Capacitor keeps one FIFO of saved permission calls per plugin, and Android can deliver a later launch's
+    // already-granted result before an earlier one. Launch one permission request at a time so the result that
+    // arrives always belongs to the FIFO head (for example connect() waiting for localNetwork must not be mixed
+    // up with a concurrent requestPermissions({ permissions: ['location'] })).
+    private final PermissionLaunchQueue permissionLaunchQueue = new PermissionLaunchQueue();
+
+    @Nullable
+    private volatile String inFlightPermissionCallback;
+
     // Lock for thread-safe access to boundNetwork
 
     @Override
     public void load() {
         wifiManager = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         connectivityManager = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+    }
+
+    @Override
+    public Map<String, PermissionState> getPermissionStates() {
+        Map<String, PermissionState> states = new HashMap<>(super.getPermissionStates());
+        PermissionState override = LocalNetworkPermissionPolicy.stateOverride(
+            requiresLocalNetworkPermissionForAutoRoute(),
+            isLocalNetworkPermissionDeclared()
+        );
+        if (override != null) {
+            states.put(LocalNetworkPermissionPolicy.ALIAS, override);
+        }
+        return states;
+    }
+
+    @PluginMethod
+    @Override
+    public void requestPermissions(PluginCall call) {
+        if (requiresLocalNetworkPermissionForAutoRoute() && isLocalNetworkPermissionDeclared()) {
+            super.requestPermissions(call);
+            return;
+        }
+        // localNetwork must not be requested here (app targets API 36 or lower, device below API 37,
+        // or the permission is not declared). Drop it and let Capacitor handle the rest; checkPermissions
+        // then reports the localNetwork state from getPermissionStates().
+        List<String> requested = null;
+        JSArray providedPerms = call.getArray("permissions");
+        if (providedPerms != null) {
+            try {
+                requested = providedPerms.toList();
+            } catch (JSONException ignored) {
+                requested = null;
+            }
+        }
+        List<String> remaining = LocalNetworkPermissionPolicy.withoutLocalNetwork(requested);
+        if (remaining.isEmpty()) {
+            checkPermissions(call);
+            return;
+        }
+        call.getData().put("permissions", new JSArray(remaining));
+        super.requestPermissions(call);
+    }
+
+    @Override
+    protected void requestPermissionForAliases(@NonNull String[] aliases, @NonNull PluginCall call, @NonNull String callbackName) {
+        if (aliases.length == 0) {
+            super.requestPermissionForAliases(aliases, call, callbackName);
+            return;
+        }
+        // Capacitor's validatePermissions() rejects a result for permissions missing from the merged manifest and
+        // then never calls permissionResultCallback(), so such a request would hold the queue slot forever and block
+        // every later permission request. Reject it here, with Capacitor's message, before it takes the slot.
+        ManifestPermissionGate.enqueueIfDeclared(
+            permissionLaunchQueue,
+            permissionStringsForAliases(aliases),
+            getManifestPermissions(),
+            call::reject,
+            () -> {
+                inFlightPermissionCallback = callbackName;
+                try {
+                    super.requestPermissionForAliases(aliases, call, PERMISSION_RESULT_CALLBACK);
+                } catch (RuntimeException e) {
+                    inFlightPermissionCallback = null;
+                    throw e;
+                }
+            }
+        );
+    }
+
+    private String[] permissionStringsForAliases(@NonNull String[] aliases) {
+        List<String> aliasList = Arrays.asList(aliases);
+        Set<String> permissions = new LinkedHashSet<>();
+        CapacitorPlugin annotation = CapacitorWifiPlugin.class.getAnnotation(CapacitorPlugin.class);
+        if (annotation != null) {
+            for (Permission permission : annotation.permissions()) {
+                if (aliasList.contains(permission.alias())) {
+                    permissions.addAll(Arrays.asList(permission.strings()));
+                }
+            }
+        }
+        return permissions.toArray(new String[0]);
+    }
+
+    @Nullable
+    private String[] getManifestPermissions() {
+        try {
+            PackageManager packageManager = getContext().getPackageManager();
+            String packageName = getContext().getPackageName();
+            PackageInfo info;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                info = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
+            } else {
+                info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS);
+            }
+            return info.requestedPermissions;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Single permission result entry point. Every permission launch of this plugin goes through it, one at a
+     * time, and the result is handed to the callback that asked for it.
+     */
+    @PermissionCallback
+    private void permissionResultCallback(@Nullable PluginCall call) {
+        String callbackName = inFlightPermissionCallback;
+        inFlightPermissionCallback = null;
+        try {
+            // call is null when the saved call was released while the dialog was open (for example disconnect()
+            // settled a connect that was waiting for localNetwork): there is nobody to resume.
+            if (call != null && callbackName != null) {
+                dispatchPermissionResult(callbackName, call);
+            }
+        } finally {
+            permissionLaunchQueue.complete();
+        }
+    }
+
+    private void dispatchPermissionResult(String callbackName, PluginCall call) {
+        switch (callbackName) {
+            case "addNetworkCallback":
+                addNetworkCallback(call);
+                break;
+            case "connectCallback":
+                connectCallback(call);
+                break;
+            case "connectModernAfterLocalNetworkCallback":
+                connectModernAfterLocalNetworkCallback(call);
+                break;
+            case "getAvailableNetworksCallback":
+                getAvailableNetworksCallback(call);
+                break;
+            case "getRssiCallback":
+                getRssiCallback(call);
+                break;
+            case "getSsidCallback":
+                getSsidCallback(call);
+                break;
+            case "getWifiInfoCallback":
+                getWifiInfoCallback(call);
+                break;
+            case "startScanCallback":
+                startScanCallback(call);
+                break;
+            case "checkPermissions":
+                checkPermissions(call);
+                break;
+            default:
+                call.reject("Unknown permission callback: " + callbackName);
+                break;
+        }
+    }
+
+    private boolean requiresLocalNetworkPermissionForAutoRoute() {
+        return LocalNetworkPermissionPolicy.isEnforced(Build.VERSION.SDK_INT, getContext().getApplicationInfo().targetSdkVersion);
+    }
+
+    @SuppressWarnings("deprecation")
+    private boolean isLocalNetworkPermissionDeclared() {
+        return LocalNetworkPermissionPolicy.isDeclared(getManifestPermissions());
     }
 
     @PluginMethod
@@ -279,7 +470,8 @@ public class CapacitorWifiPlugin extends Plugin {
                 );
                 return;
             }
-            // Reserve the slot early so permission prompts cannot overlap with another connect().
+            // Reserve the slot and retire stale NetworkCallbacks before any async permission work.
+            connectAttemptGeneration.invalidateMonitoring();
             activeConnectCall = call;
             connectCompleted = new AtomicBoolean(false);
         }
@@ -316,6 +508,37 @@ public class CapacitorWifiPlugin extends Plugin {
 
         if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
             rejectConnectAndClear(call, "INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
+            return;
+        }
+
+        if (Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()) {
+            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_UNDECLARED_MESSAGE, "permission");
+            return;
+        }
+
+        PermissionState localNetworkState = getPermissionState(LocalNetworkPermissionPolicy.ALIAS);
+        if (
+            Boolean.TRUE.equals(autoRouteTraffic) &&
+            requiresLocalNetworkPermissionForAutoRoute() &&
+            localNetworkState == PermissionState.DENIED
+        ) {
+            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
+            return;
+        }
+
+        if (
+            Boolean.TRUE.equals(autoRouteTraffic) &&
+            requiresLocalNetworkPermissionForAutoRoute() &&
+            localNetworkState != PermissionState.GRANTED
+        ) {
+            // Prior connect() may still hold a live NetworkCallback with the same generation; only
+            // the permission result may start the new network request for this reserved call.
+            invalidateStaleConnectMonitoring();
+            final int permissionEpoch = localNetworkPermissionEpoch.get();
+            synchronized (connectLock) {
+                localNetworkPermissionEpochByCallId.put(call.getCallbackId(), permissionEpoch);
+            }
+            requestPermissionForAlias(LocalNetworkPermissionPolicy.ALIAS, call, "connectModernAfterLocalNetworkCallback");
             return;
         }
 
@@ -533,7 +756,8 @@ public class CapacitorWifiPlugin extends Plugin {
     @PluginMethod
     public void disconnect(PluginCall call) {
         try {
-            int generation = connectGeneration.get();
+            localNetworkPermissionEpoch.incrementAndGet();
+            int generation = connectAttemptGeneration.current();
             completeConnectFailure(
                 generation,
                 "CONNECTION_FAILED",
@@ -973,7 +1197,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void addNetworkCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             addNetworkLegacy(call);
@@ -982,7 +1205,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void connectCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             connectLegacy(call);
@@ -991,7 +1213,41 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
+    private void connectModernAfterLocalNetworkCallback(PluginCall call) {
+        if (call == null) {
+            // disconnect() settled this connect while the dialog was open and Capacitor released the call.
+            return;
+        }
+        // Permission results arrive on the main thread while connect() and disconnect() run on the plugin
+        // task queue. Resume on that queue so the epoch and reservation checks cannot interleave with them.
+        getBridge().execute(() -> resumeConnectAfterLocalNetworkPermission(call));
+    }
+
+    private void resumeConnectAfterLocalNetworkPermission(PluginCall call) {
+        Integer permissionEpoch;
+        boolean ownsReservation;
+        synchronized (connectLock) {
+            permissionEpoch = localNetworkPermissionEpochByCallId.remove(call.getCallbackId());
+            // disconnect() may have settled this call and a newer connect() may hold the slot now:
+            // only the call that still owns the active reservation may resume or clear it.
+            ownsReservation =
+                activeConnectCall != null &&
+                call.getCallbackId() != null &&
+                call.getCallbackId().equals(activeConnectCall.getCallbackId()) &&
+                connectCompleted != null &&
+                !connectCompleted.get();
+        }
+        if (permissionEpoch == null || permissionEpoch != localNetworkPermissionEpoch.get() || !ownsReservation) {
+            return;
+        }
+
+        if (getPermissionState(LocalNetworkPermissionPolicy.ALIAS) != PermissionState.GRANTED) {
+            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
+            return;
+        }
+        connectModern(call);
+    }
+
     private void getAvailableNetworksCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getAvailableNetworks(call);
@@ -1000,7 +1256,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void getRssiCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getRssi(call);
@@ -1009,7 +1264,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void getSsidCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getSsid(call);
@@ -1018,7 +1272,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void getWifiInfoCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             getWifiInfo(call);
@@ -1027,7 +1280,6 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    @PermissionCallback
     private void startScanCallback(PluginCall call) {
         if (getPermissionState("location") == PermissionState.GRANTED) {
             startScan(call);
@@ -1052,6 +1304,30 @@ public class CapacitorWifiPlugin extends Plugin {
                 connectivityManager.unregisterNetworkCallback(networkCallback);
             } catch (Exception e) {
                 // Callback not registered
+            }
+            networkCallback = null;
+        }
+    }
+
+    private void invalidateStaleConnectMonitoring() {
+        synchronized (connectLock) {
+            connectAttemptGeneration.invalidateMonitoring();
+        }
+        clearSsidVerification();
+        synchronized (ssidCaptureLock) {
+            networkCallbackCapturedSsidGeneration = -1;
+            networkCallbackCapturedSsid = null;
+        }
+        synchronized (modernConnectNetworkLock) {
+            modernConnectNetworkLive = false;
+            modernConnectNetwork = null;
+        }
+        removeLocalOnlyFailureListener();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && networkCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(networkCallback);
+            } catch (Exception ignored) {
+                // already unregistered
             }
             networkCallback = null;
         }
@@ -1103,8 +1379,9 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private int beginConnectAttempt(PluginCall call, String ssid, Boolean autoRouteTraffic, int timeoutMs) {
-        int generation = connectGeneration.incrementAndGet();
+        final int generation;
         synchronized (connectLock) {
+            generation = connectAttemptGeneration.beginAttempt();
             activeConnectCall = call;
             if (connectCompleted == null) {
                 connectCompleted = new AtomicBoolean(false);
@@ -1141,7 +1418,7 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private boolean isCurrentConnectAttempt(int generation) {
-        return generation == connectGeneration.get();
+        return connectAttemptGeneration.isCurrent(generation);
     }
 
     private void startSsidVerification(int generation, @Nullable Network network, String expectedSsid, boolean keepCallbackOnSuccess) {
@@ -1267,13 +1544,12 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void completeConnectSuccess(int generation, @Nullable Network network, boolean keepCallbackOnSuccess) {
-        if (!isCurrentConnectAttempt(generation)) {
-            return;
-        }
-
         PluginCall call;
         Boolean autoRouteTraffic;
         synchronized (connectLock) {
+            if (!connectAttemptGeneration.isCurrent(generation)) {
+                return;
+            }
             if (connectCompleted == null || !connectCompleted.compareAndSet(false, true)) {
                 return;
             }
@@ -1326,12 +1602,11 @@ public class CapacitorWifiPlugin extends Plugin {
         @Nullable String nativeMessage,
         boolean cleanupNetworkCallback
     ) {
-        if (!isCurrentConnectAttempt(generation)) {
-            return;
-        }
-
         PluginCall call;
         synchronized (connectLock) {
+            if (!connectAttemptGeneration.isCurrent(generation)) {
+                return;
+            }
             if (connectCompleted == null || !connectCompleted.compareAndSet(false, true)) {
                 return;
             }

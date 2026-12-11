@@ -1,0 +1,24 @@
+# Refs #42: targetSdk 37 app on Android 17 with ACCESS_LOCAL_NETWORK denied; connect({ autoRouteTraffic: true })
+# must end in PERMISSION_DENIED (optionally after the runtime prompt if connect re-requests).
+appId: app.capgo.plugin.Wifi
+---
+- launchApp:
+    clearState: true
+    permissions:
+      all: allow
+      android.permission.ACCESS_LOCAL_NETWORK: deny
+- extendedWaitUntil:
+    visible: 'LN ready'
+    timeout: 30000
+- tapOn: 'LN connect autoRoute'
+- runFlow:
+    when:
+      visible:
+        id: 'com.android.permissioncontroller:id/permission_deny_button'
+    commands:
+      - tapOn:
+          id: 'com.android.permissioncontroller:id/permission_deny_button'
+- extendedWaitUntil:
+    visible: 'LN connect autoRoute error code=PERMISSION_DENIED.*'
+    timeout: 45000
+- takeScreenshot: android-local-network-deny
