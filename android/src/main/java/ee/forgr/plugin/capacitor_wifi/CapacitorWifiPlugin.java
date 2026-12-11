@@ -79,6 +79,10 @@ public class CapacitorWifiPlugin extends Plugin {
     private ConnectivityManager connectivityManager;
     private BroadcastReceiver scanResultsReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
+
+    @Nullable
+    private ConnectivityManager.NetworkCallback legacyProcessBindLossCallback;
+
     private final PluginProcessNetworkBinding processNetworkBinding = new PluginProcessNetworkBinding();
     private static final String ACTION_WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR = "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR";
     private static final String EXTRA_WIFI_SECURITY = "wifi_security";
@@ -467,8 +471,10 @@ public class CapacitorWifiPlugin extends Plugin {
                 );
                 return;
             }
-            // Reserve the slot and retire stale NetworkCallbacks before any async permission work.
-            connectAttemptGeneration.invalidateMonitoring();
+        }
+        // Retire stale monitoring (and release any owned bind) before any async permission work.
+        invalidateStaleConnectMonitoring();
+        synchronized (connectLock) {
             activeConnectCall = call;
             connectCompleted = new AtomicBoolean(false);
         }
@@ -769,6 +775,7 @@ public class CapacitorWifiPlugin extends Plugin {
             if (processNetworkBinding.unbindIfMatches(connectivityManager, null)) {
                 android.util.Log.d("CapacitorWifi", "Unbound process from network");
             }
+            unregisterLegacyBoundNetworkLossCallback();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 if (networkCallback != null) {
@@ -1286,8 +1293,17 @@ public class CapacitorWifiPlugin extends Plugin {
         ConnectHandlerTasks.removePendingCallbacks(connectHandler::removeCallbacks, connectTimeoutRunnable, ssidVerifyRunnable);
         connectTimeoutRunnable = null;
         ssidVerifyRunnable = null;
+        synchronized (connectLock) {
+            connectAttemptGeneration.invalidateMonitoring();
+            activeConnectCall = null;
+            connectCompleted = null;
+            pendingConnectSsid = null;
+            pendingAutoRouteTraffic = null;
+        }
+        clearSsidVerification();
         removeLocalOnlyFailureListener();
         processNetworkBinding.unbindIfMatches(connectivityManager, null);
+        unregisterLegacyBoundNetworkLossCallback();
 
         if (scanResultsReceiver != null) {
             try {
@@ -1308,8 +1324,35 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
+    private void unregisterLegacyBoundNetworkLossCallback() {
+        if (legacyProcessBindLossCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(legacyProcessBindLossCallback);
+            } catch (Exception ignored) {
+                // already unregistered
+            }
+            legacyProcessBindLossCallback = null;
+        }
+    }
+
+    private void registerLegacyBoundNetworkLossCallback(@NonNull final Network boundNetwork) {
+        unregisterLegacyBoundNetworkLossCallback();
+        NetworkRequest request = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build();
+        legacyProcessBindLossCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onLost(@NonNull Network network) {
+                if (boundNetwork.equals(network)) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, network);
+                    unregisterLegacyBoundNetworkLossCallback();
+                }
+            }
+        };
+        connectivityManager.registerNetworkCallback(request, legacyProcessBindLossCallback);
+    }
+
     private void invalidateStaleConnectMonitoring() {
         processNetworkBinding.unbindIfMatches(connectivityManager, null);
+        unregisterLegacyBoundNetworkLossCallback();
         synchronized (connectLock) {
             connectAttemptGeneration.invalidateMonitoring();
         }
@@ -1592,6 +1635,9 @@ public class CapacitorWifiPlugin extends Plugin {
                 }
                 return;
             }
+            if (activeNetwork != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                registerLegacyBoundNetworkLossCallback(activeNetwork);
+            }
         }
 
         if (!keepCallbackOnSuccess && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1630,6 +1676,7 @@ public class CapacitorWifiPlugin extends Plugin {
         clearSsidVerification();
         removeLocalOnlyFailureListener();
         processNetworkBinding.unbindIfMatches(connectivityManager, null);
+        unregisterLegacyBoundNetworkLossCallback();
 
         if (cleanupNetworkCallback && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
