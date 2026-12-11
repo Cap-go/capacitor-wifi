@@ -24,6 +24,7 @@ public class PluginProcessNetworkBindingTest {
         String pluginNetwork = "net-1";
         connectivityManager.setProcessBound(pluginNetwork);
         assertEquals(PluginProcessNetworkBinding.BindResult.SUCCESS, binding.bind(connectivityManager, pluginNetwork));
+        assertEquals(pluginNetwork, binding.getBoundNetwork());
 
         assertTrue(binding.unbindIfMatches(connectivityManager, pluginNetwork));
 
@@ -38,6 +39,7 @@ public class PluginProcessNetworkBindingTest {
         String otherNetwork = "net-2";
         connectivityManager.setProcessBound(pluginNetwork);
         binding.bind(connectivityManager, pluginNetwork);
+        assertEquals(pluginNetwork, binding.getBoundNetwork());
 
         assertFalse(binding.unbindIfMatches(connectivityManager, otherNetwork));
 
@@ -52,6 +54,7 @@ public class PluginProcessNetworkBindingTest {
         String foreignNetwork = "net-9";
         connectivityManager.setProcessBound(pluginNetwork);
         binding.bind(connectivityManager, pluginNetwork);
+        assertEquals(pluginNetwork, binding.getBoundNetwork());
 
         connectivityManager.setProcessBound(foreignNetwork);
 
@@ -67,6 +70,7 @@ public class PluginProcessNetworkBindingTest {
         String first = "net-3";
         connectivityManager.setProcessBound(first);
         binding.bind(connectivityManager, first);
+        assertEquals(first, binding.getBoundNetwork());
 
         assertTrue(binding.unbindIfMatches(connectivityManager, null));
         assertEquals(1, connectivityManager.unbindCalls);
@@ -111,9 +115,11 @@ public class PluginProcessNetworkBindingTest {
         String second = "net-7";
         connectivityManager.setProcessBound(first);
         binding.bind(connectivityManager, first);
+        assertEquals(first, binding.getBoundNetwork());
 
         connectivityManager.setProcessBound(first);
         assertEquals(PluginProcessNetworkBinding.BindResult.SUCCESS, binding.bind(connectivityManager, second));
+        assertEquals(second, binding.getBoundNetwork());
 
         assertEquals(1, connectivityManager.unbindCalls);
         assertEquals(second, connectivityManager.processBound);
