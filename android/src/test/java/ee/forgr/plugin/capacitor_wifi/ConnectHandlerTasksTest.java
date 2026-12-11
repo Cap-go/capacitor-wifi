@@ -11,7 +11,7 @@ import org.junit.Test;
 public class ConnectHandlerTasksTest {
 
     @Test
-    public void handleOnDestroyCleanup_removesConnectTimeoutAndSsidVerifyRunnables() {
+    public void handleOnDestroy_removesConnectTimeoutAndSsidVerifyRunnables() {
         RecordingRemover remover = new RecordingRemover();
         Runnable timeout = () -> {};
         Runnable verify = () -> {};
