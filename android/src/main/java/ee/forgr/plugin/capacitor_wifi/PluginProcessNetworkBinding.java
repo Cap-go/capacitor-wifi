@@ -42,7 +42,6 @@ final class PluginProcessNetworkBinding {
     }
 
     @Nullable
-    @Nullable
     Object getBoundNetwork() {
         synchronized (lock) {
             return boundNetwork;
