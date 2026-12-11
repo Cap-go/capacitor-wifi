@@ -120,8 +120,8 @@ public class PluginProcessNetworkBindingTest {
         assertEquals(second, binding.getBoundNetwork());
     }
 
-    private static Network network(int netId) {
-        return new Network(netId);
+    private static Network network(long netHandle) {
+        return Network.fromNetworkHandle(netHandle);
     }
 
     private static final class RecordingConnectivity implements PluginProcessNetworkBinding.ConnectivityBindingGateway {
