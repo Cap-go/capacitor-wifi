@@ -1283,8 +1283,9 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        clearConnectTimeout();
-        clearSsidVerification();
+        ConnectHandlerTasks.removePendingCallbacks(connectHandler::removeCallbacks, connectTimeoutRunnable, ssidVerifyRunnable);
+        connectTimeoutRunnable = null;
+        ssidVerifyRunnable = null;
         removeLocalOnlyFailureListener();
         processNetworkBinding.unbindIfMatches(connectivityManager, null);
 
@@ -1666,17 +1667,11 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void clearConnectTimeout() {
-        if (connectTimeoutRunnable != null) {
-            connectHandler.removeCallbacks(connectTimeoutRunnable);
-            connectTimeoutRunnable = null;
-        }
+        connectTimeoutRunnable = ConnectHandlerTasks.clearCallback(connectHandler::removeCallbacks, connectTimeoutRunnable);
     }
 
     private void clearSsidVerification() {
-        if (ssidVerifyRunnable != null) {
-            connectHandler.removeCallbacks(ssidVerifyRunnable);
-            ssidVerifyRunnable = null;
-        }
+        ssidVerifyRunnable = ConnectHandlerTasks.clearCallback(connectHandler::removeCallbacks, ssidVerifyRunnable);
     }
 
     private void removeLocalOnlyFailureListener() {
