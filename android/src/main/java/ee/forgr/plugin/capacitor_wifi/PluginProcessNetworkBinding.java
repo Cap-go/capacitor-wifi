@@ -11,9 +11,9 @@ final class PluginProcessNetworkBinding {
 
     interface ConnectivityBindingGateway {
         @Nullable
-        Network getBoundNetworkForProcess();
+        Object getBoundNetworkForProcess();
 
-        boolean bindProcessToNetwork(@Nullable Network network);
+        boolean bindProcessToNetwork(@Nullable Object network);
     }
 
     enum BindResult {
@@ -23,20 +23,20 @@ final class PluginProcessNetworkBinding {
     }
 
     @Nullable
-    private Network boundNetwork;
+    private Object boundNetwork;
 
     private final Object lock = new Object();
 
     static ConnectivityBindingGateway asGateway(final ConnectivityManager connectivityManager) {
         return new ConnectivityBindingGateway() {
             @Override
-            public Network getBoundNetworkForProcess() {
+            public Object getBoundNetworkForProcess() {
                 return connectivityManager.getBoundNetworkForProcess();
             }
 
             @Override
-            public boolean bindProcessToNetwork(@Nullable Network network) {
-                return connectivityManager.bindProcessToNetwork(network);
+            public boolean bindProcessToNetwork(@Nullable Object network) {
+                return connectivityManager.bindProcessToNetwork((Network) network);
             }
         };
     }
@@ -44,11 +44,11 @@ final class PluginProcessNetworkBinding {
     @Nullable
     Network getBoundNetwork() {
         synchronized (lock) {
-            return boundNetwork;
+            return boundNetwork instanceof Network ? (Network) boundNetwork : null;
         }
     }
 
-    BindResult bind(ConnectivityBindingGateway connectivityManager, Network network) {
+    BindResult bind(ConnectivityBindingGateway connectivityManager, Object network) {
         synchronized (lock) {
             unbindIfMatchesLocked(connectivityManager, null);
             try {
@@ -74,7 +74,7 @@ final class PluginProcessNetworkBinding {
      * @param expected when non-null, unbind only if the plugin bound that network
      * @return true when {@link ConnectivityManager#bindProcessToNetwork(null)} was called
      */
-    boolean unbindIfMatches(ConnectivityBindingGateway connectivityManager, @Nullable Network expected) {
+    boolean unbindIfMatches(ConnectivityBindingGateway connectivityManager, @Nullable Object expected) {
         synchronized (lock) {
             return unbindIfMatchesLocked(connectivityManager, expected);
         }
@@ -84,14 +84,14 @@ final class PluginProcessNetworkBinding {
         return unbindIfMatches(asGateway(connectivityManager), expected);
     }
 
-    private boolean unbindIfMatchesLocked(ConnectivityBindingGateway connectivityManager, @Nullable Network expected) {
+    private boolean unbindIfMatchesLocked(ConnectivityBindingGateway connectivityManager, @Nullable Object expected) {
         if (boundNetwork == null) {
             return false;
         }
         if (expected != null && !boundNetwork.equals(expected)) {
             return false;
         }
-        Network processBound = connectivityManager.getBoundNetworkForProcess();
+        Object processBound = connectivityManager.getBoundNetworkForProcess();
         if (processBound == null || !boundNetwork.equals(processBound)) {
             boundNetwork = null;
             return false;
