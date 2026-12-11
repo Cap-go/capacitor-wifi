@@ -44,10 +44,13 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -177,15 +180,55 @@ public class CapacitorWifiPlugin extends Plugin {
             super.requestPermissionForAliases(aliases, call, callbackName);
             return;
         }
-        permissionLaunchQueue.enqueue(() -> {
-            inFlightPermissionCallback = callbackName;
-            try {
-                super.requestPermissionForAliases(aliases, call, PERMISSION_RESULT_CALLBACK);
-            } catch (RuntimeException e) {
-                inFlightPermissionCallback = null;
-                throw e;
+        // Capacitor's validatePermissions() rejects a result for permissions missing from the merged manifest and
+        // then never calls permissionResultCallback(), so such a request would hold the queue slot forever and block
+        // every later permission request. Reject it here, with Capacitor's message, before it takes the slot.
+        ManifestPermissionGate.enqueueIfDeclared(
+            permissionLaunchQueue,
+            permissionStringsForAliases(aliases),
+            getManifestPermissions(),
+            call::reject,
+            () -> {
+                inFlightPermissionCallback = callbackName;
+                try {
+                    super.requestPermissionForAliases(aliases, call, PERMISSION_RESULT_CALLBACK);
+                } catch (RuntimeException e) {
+                    inFlightPermissionCallback = null;
+                    throw e;
+                }
             }
-        });
+        );
+    }
+
+    private String[] permissionStringsForAliases(@NonNull String[] aliases) {
+        List<String> aliasList = Arrays.asList(aliases);
+        Set<String> permissions = new LinkedHashSet<>();
+        CapacitorPlugin annotation = CapacitorWifiPlugin.class.getAnnotation(CapacitorPlugin.class);
+        if (annotation != null) {
+            for (Permission permission : annotation.permissions()) {
+                if (aliasList.contains(permission.alias())) {
+                    permissions.addAll(Arrays.asList(permission.strings()));
+                }
+            }
+        }
+        return permissions.toArray(new String[0]);
+    }
+
+    @Nullable
+    private String[] getManifestPermissions() {
+        try {
+            PackageManager packageManager = getContext().getPackageManager();
+            String packageName = getContext().getPackageName();
+            PackageInfo info;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                info = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
+            } else {
+                info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS);
+            }
+            return info.requestedPermissions;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
     }
 
     /**
@@ -248,19 +291,7 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @SuppressWarnings("deprecation")
     private boolean isLocalNetworkPermissionDeclared() {
-        try {
-            PackageManager packageManager = getContext().getPackageManager();
-            String packageName = getContext().getPackageName();
-            PackageInfo info;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                info = packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS));
-            } else {
-                info = packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS);
-            }
-            return LocalNetworkPermissionPolicy.isDeclared(info.requestedPermissions);
-        } catch (PackageManager.NameNotFoundException e) {
-            return false;
-        }
+        return LocalNetworkPermissionPolicy.isDeclared(getManifestPermissions());
     }
 
     @PluginMethod
