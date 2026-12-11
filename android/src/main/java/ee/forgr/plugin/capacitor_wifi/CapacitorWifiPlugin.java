@@ -1673,6 +1673,9 @@ public class CapacitorWifiPlugin extends Plugin {
         PluginCall call;
         Boolean autoRouteTraffic;
         synchronized (connectLock) {
+            if (!connectAttemptGeneration.isCurrent(generation)) {
+                return;
+            }
             if (connectCompleted == null || !connectCompleted.compareAndSet(false, true)) {
                 return;
             }
