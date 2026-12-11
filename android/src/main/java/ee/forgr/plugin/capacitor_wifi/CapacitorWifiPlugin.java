@@ -1361,9 +1361,17 @@ public class CapacitorWifiPlugin extends Plugin {
                 }
             }
         };
+        ConnectivityManager.NetworkCallback previousCallback;
         synchronized (legacyBoundNetworkLossCallbackLock) {
-            unregisterLegacyBoundNetworkLossCallback();
+            previousCallback = legacyProcessBindLossCallback;
             legacyProcessBindLossCallback = callback;
+        }
+        if (previousCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(previousCallback);
+            } catch (Exception ignored) {
+                // already unregistered
+            }
         }
         NetworkRequest request = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build();
         try {
@@ -1375,6 +1383,15 @@ public class CapacitorWifiPlugin extends Plugin {
                 }
             }
             throw e;
+        }
+        synchronized (legacyBoundNetworkLossCallbackLock) {
+            if (legacyProcessBindLossCallback != callback) {
+                try {
+                    connectivityManager.unregisterNetworkCallback(callback);
+                } catch (Exception ignored) {
+                    // already unregistered
+                }
+            }
         }
     }
 
