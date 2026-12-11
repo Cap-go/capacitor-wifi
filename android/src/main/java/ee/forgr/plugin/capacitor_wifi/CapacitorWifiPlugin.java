@@ -1340,7 +1340,10 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    private void registerLegacyBoundNetworkLossCallback(@NonNull final Network boundNetwork) {
+    private boolean registerLegacyBoundNetworkLossCallback(int generation, @NonNull final Network boundNetwork) {
+        if (!connectAttemptGeneration.isCurrent(generation)) {
+            return false;
+        }
         final ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onLost(@NonNull Network network) {
@@ -1385,14 +1388,19 @@ public class CapacitorWifiPlugin extends Plugin {
             throw e;
         }
         synchronized (legacyBoundNetworkLossCallbackLock) {
-            if (legacyProcessBindLossCallback != callback) {
+            if (legacyProcessBindLossCallback != callback || !connectAttemptGeneration.isCurrent(generation)) {
                 try {
                     connectivityManager.unregisterNetworkCallback(callback);
                 } catch (Exception ignored) {
                     // already unregistered
                 }
+                if (legacyProcessBindLossCallback == callback) {
+                    legacyProcessBindLossCallback = null;
+                }
+                return false;
             }
         }
+        return true;
     }
 
     private void invalidateStaleConnectMonitoring() {
@@ -1681,8 +1689,15 @@ public class CapacitorWifiPlugin extends Plugin {
                 return;
             }
             if (activeNetwork != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                if (!connectAttemptGeneration.isCurrent(generation)) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                    return;
+                }
                 try {
-                    registerLegacyBoundNetworkLossCallback(activeNetwork);
+                    if (!registerLegacyBoundNetworkLossCallback(generation, activeNetwork)) {
+                        processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                        return;
+                    }
                 } catch (RuntimeException e) {
                     processNetworkBinding.unbindIfMatches(connectivityManager, null);
                     unregisterLegacyBoundNetworkLossCallback();
@@ -1696,6 +1711,11 @@ public class CapacitorWifiPlugin extends Plugin {
                             e.getMessage()
                         );
                     }
+                    return;
+                }
+                if (!connectAttemptGeneration.isCurrent(generation)) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                    unregisterLegacyBoundNetworkLossCallback();
                     return;
                 }
                 if (connectivityManager.getNetworkCapabilities(activeNetwork) == null) {
@@ -1720,7 +1740,7 @@ public class CapacitorWifiPlugin extends Plugin {
             // Legacy connect does not keep a NetworkCallback.
         }
 
-        if (call != null) {
+        if (call != null && connectAttemptGeneration.isCurrent(generation)) {
             call.resolve();
         }
     }
