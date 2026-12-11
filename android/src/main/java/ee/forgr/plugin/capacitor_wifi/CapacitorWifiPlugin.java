@@ -73,7 +73,7 @@ public class CapacitorWifiPlugin extends Plugin {
 
     private static final String PERMISSION_RESULT_CALLBACK = "permissionResultCallback";
 
-    private final String pluginVersion = "9.0.1";
+    private final String pluginVersion = "9.1.0";
 
     private WifiManager wifiManager;
     private ConnectivityManager connectivityManager;
