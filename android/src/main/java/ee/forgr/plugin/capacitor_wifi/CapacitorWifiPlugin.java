@@ -105,6 +105,7 @@ public class CapacitorWifiPlugin extends Plugin {
 
     private final Object ssidCaptureLock = new Object();
     private final Object modernConnectNetworkLock = new Object();
+    private final Object legacyBoundNetworkLossCallbackLock = new Object();
     private int networkCallbackCapturedSsidGeneration = -1;
 
     @Nullable
@@ -1325,29 +1326,56 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void unregisterLegacyBoundNetworkLossCallback() {
-        if (legacyProcessBindLossCallback != null) {
+        ConnectivityManager.NetworkCallback callback;
+        synchronized (legacyBoundNetworkLossCallbackLock) {
+            callback = legacyProcessBindLossCallback;
+            legacyProcessBindLossCallback = null;
+        }
+        if (callback != null) {
             try {
-                connectivityManager.unregisterNetworkCallback(legacyProcessBindLossCallback);
+                connectivityManager.unregisterNetworkCallback(callback);
             } catch (Exception ignored) {
                 // already unregistered
             }
-            legacyProcessBindLossCallback = null;
         }
     }
 
     private void registerLegacyBoundNetworkLossCallback(@NonNull final Network boundNetwork) {
-        unregisterLegacyBoundNetworkLossCallback();
-        NetworkRequest request = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build();
-        legacyProcessBindLossCallback = new ConnectivityManager.NetworkCallback() {
+        final ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
             @Override
             public void onLost(@NonNull Network network) {
-                if (boundNetwork.equals(network)) {
-                    processNetworkBinding.unbindIfMatches(connectivityManager, network);
-                    unregisterLegacyBoundNetworkLossCallback();
+                if (!boundNetwork.equals(network)) {
+                    return;
+                }
+                synchronized (legacyBoundNetworkLossCallbackLock) {
+                    if (legacyProcessBindLossCallback != this) {
+                        return;
+                    }
+                    legacyProcessBindLossCallback = null;
+                }
+                processNetworkBinding.unbindIfMatches(connectivityManager, network);
+                try {
+                    connectivityManager.unregisterNetworkCallback(this);
+                } catch (Exception ignored) {
+                    // already unregistered
                 }
             }
         };
-        connectivityManager.registerNetworkCallback(request, legacyProcessBindLossCallback);
+        synchronized (legacyBoundNetworkLossCallbackLock) {
+            unregisterLegacyBoundNetworkLossCallback();
+            legacyProcessBindLossCallback = callback;
+        }
+        NetworkRequest request = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build();
+        try {
+            connectivityManager.registerNetworkCallback(request, callback);
+        } catch (RuntimeException e) {
+            synchronized (legacyBoundNetworkLossCallbackLock) {
+                if (legacyProcessBindLossCallback == callback) {
+                    legacyProcessBindLossCallback = null;
+                }
+            }
+            throw e;
+        }
     }
 
     private void invalidateStaleConnectMonitoring() {
@@ -1636,7 +1664,38 @@ public class CapacitorWifiPlugin extends Plugin {
                 return;
             }
             if (activeNetwork != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                registerLegacyBoundNetworkLossCallback(activeNetwork);
+                try {
+                    registerLegacyBoundNetworkLossCallback(activeNetwork);
+                } catch (RuntimeException e) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                    unregisterLegacyBoundNetworkLossCallback();
+                    if (call != null) {
+                        rejectConnect(
+                            call,
+                            "PROCESS_NETWORK_BIND_FAILED",
+                            "Failed to monitor the connected Wi-Fi network for process routing.",
+                            "routing",
+                            null,
+                            e.getMessage()
+                        );
+                    }
+                    return;
+                }
+                if (connectivityManager.getNetworkCapabilities(activeNetwork) == null) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, activeNetwork);
+                    unregisterLegacyBoundNetworkLossCallback();
+                    if (call != null) {
+                        rejectConnect(
+                            call,
+                            "PROCESS_NETWORK_BIND_FAILED",
+                            "Connected Wi-Fi network was lost before routing could be confirmed.",
+                            "routing",
+                            null,
+                            null
+                        );
+                    }
+                    return;
+                }
             }
         }
 
