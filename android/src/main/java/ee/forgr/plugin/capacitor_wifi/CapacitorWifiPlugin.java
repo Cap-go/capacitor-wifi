@@ -79,8 +79,7 @@ public class CapacitorWifiPlugin extends Plugin {
     private ConnectivityManager connectivityManager;
     private BroadcastReceiver scanResultsReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
-    private Network boundNetwork; // Store the network we bound to for unbinding
-    private final Object boundNetworkLock = new Object();
+    private final PluginProcessNetworkBinding processNetworkBinding = new PluginProcessNetworkBinding();
     private static final String ACTION_WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR = "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR";
     private static final String EXTRA_WIFI_SECURITY = "wifi_security";
     private static final String EXTRA_WIFI_SSID = "wifi_ssid";
@@ -124,8 +123,6 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @Nullable
     private volatile String inFlightPermissionCallback;
-
-    // Lock for thread-safe access to boundNetwork
 
     @Override
     public void load() {
@@ -546,6 +543,7 @@ public class CapacitorWifiPlugin extends Plugin {
 
         try {
             // Drop any previous local-only callback so a new request can take over.
+            processNetworkBinding.unbindIfMatches(connectivityManager, null);
             if (networkCallback != null) {
                 try {
                     connectivityManager.unregisterNetworkCallback(networkCallback);
@@ -768,13 +766,8 @@ public class CapacitorWifiPlugin extends Plugin {
                 false
             );
 
-            // Unbind from network if we were bound
-            synchronized (boundNetworkLock) {
-                if (boundNetwork != null) {
-                    connectivityManager.bindProcessToNetwork(null);
-                    boundNetwork = null;
-                    android.util.Log.d("CapacitorWifi", "Unbound process from network");
-                }
+            if (processNetworkBinding.unbindIfMatches(connectivityManager, null)) {
+                android.util.Log.d("CapacitorWifi", "Unbound process from network");
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -1290,6 +1283,11 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        clearConnectTimeout();
+        clearSsidVerification();
+        removeLocalOnlyFailureListener();
+        processNetworkBinding.unbindIfMatches(connectivityManager, null);
+
         if (scanResultsReceiver != null) {
             try {
                 getContext().unregisterReceiver(scanResultsReceiver);
@@ -1310,6 +1308,7 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void invalidateStaleConnectMonitoring() {
+        processNetworkBinding.unbindIfMatches(connectivityManager, null);
         synchronized (connectLock) {
             connectAttemptGeneration.invalidateMonitoring();
         }
@@ -1566,21 +1565,31 @@ public class CapacitorWifiPlugin extends Plugin {
 
         // Legacy path: bind after SSID confirmation when requested.
         if (!keepCallbackOnSuccess && autoRouteTraffic != null && autoRouteTraffic) {
-            try {
-                synchronized (boundNetworkLock) {
-                    if (boundNetwork != null) {
-                        connectivityManager.bindProcessToNetwork(null);
+            Network activeNetwork = network != null ? network : connectivityManager.getActiveNetwork();
+            if (
+                activeNetwork == null ||
+                processNetworkBinding.bind(connectivityManager, activeNetwork) != PluginProcessNetworkBinding.BindResult.SUCCESS
+            ) {
+                processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                if (!keepCallbackOnSuccess && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        connectivityManager.unregisterNetworkCallback(networkCallback);
+                    } catch (Exception ignored) {
+                        // already unregistered
                     }
-                    Network activeNetwork = network != null ? network : connectivityManager.getActiveNetwork();
-                    if (activeNetwork != null) {
-                        boolean bound = connectivityManager.bindProcessToNetwork(activeNetwork);
-                        if (bound) {
-                            boundNetwork = activeNetwork;
-                        }
-                    }
+                    networkCallback = null;
                 }
-            } catch (Exception e) {
-                android.util.Log.e("CapacitorWifi", "Failed to bind process to network: " + e.getMessage());
+                if (call != null) {
+                    rejectConnect(
+                        call,
+                        "PROCESS_NETWORK_BIND_FAILED",
+                        "Failed to bind app traffic to the connected Wi-Fi network.",
+                        "routing",
+                        null,
+                        null
+                    );
+                }
+                return;
             }
         }
 
@@ -1619,6 +1628,7 @@ public class CapacitorWifiPlugin extends Plugin {
         clearConnectTimeout();
         clearSsidVerification();
         removeLocalOnlyFailureListener();
+        processNetworkBinding.unbindIfMatches(connectivityManager, null);
 
         if (cleanupNetworkCallback && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
@@ -1747,19 +1757,17 @@ public class CapacitorWifiPlugin extends Plugin {
             }
 
             if (autoRouteTraffic != null && autoRouteTraffic) {
-                try {
-                    synchronized (boundNetworkLock) {
-                        if (boundNetwork != null) {
-                            connectivityManager.bindProcessToNetwork(null);
-                        }
-
-                        boolean bound = connectivityManager.bindProcessToNetwork(network);
-                        if (bound) {
-                            boundNetwork = network;
-                        }
-                    }
-                } catch (Exception e) {
-                    android.util.Log.e("CapacitorWifi", "Failed to bind process to network: " + e.getMessage());
+                if (processNetworkBinding.bind(connectivityManager, network) != PluginProcessNetworkBinding.BindResult.SUCCESS) {
+                    completeConnectFailure(
+                        generation,
+                        "PROCESS_NETWORK_BIND_FAILED",
+                        "Failed to bind app traffic to the connected Wi-Fi network.",
+                        "routing",
+                        null,
+                        null,
+                        true
+                    );
+                    return;
                 }
             }
 
@@ -1782,6 +1790,9 @@ public class CapacitorWifiPlugin extends Plugin {
                     networkCallbackCapturedSsidGeneration = -1;
                     networkCallbackCapturedSsid = null;
                 }
+            }
+            if (autoRouteTraffic != null && autoRouteTraffic) {
+                processNetworkBinding.unbindIfMatches(connectivityManager, network);
             }
         }
 
