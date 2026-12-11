@@ -461,7 +461,7 @@ public class CapacitorWifiPlugin extends Plugin {
     @PluginMethod
     public void connect(PluginCall call) {
         synchronized (connectLock) {
-            if (activeConnectCall != null && connectCompleted != null && !connectCompleted.get()) {
+            if (activeConnectCall != null) {
                 rejectConnect(
                     call,
                     "CONNECTION_IN_PROGRESS",
@@ -1440,6 +1440,36 @@ public class CapacitorWifiPlugin extends Plugin {
         clearSsidVerification();
     }
 
+    private void releaseConnectReservation(@Nullable PluginCall settledCall) {
+        synchronized (connectLock) {
+            if (settledCall != null && activeConnectCall != settledCall) {
+                return;
+            }
+            activeConnectCall = null;
+            pendingConnectSsid = null;
+            pendingAutoRouteTraffic = null;
+        }
+    }
+
+    private void settleConnectSuccessCall(int generation, @Nullable PluginCall call) {
+        if (call == null) {
+            return;
+        }
+        if (connectAttemptGeneration.isCurrent(generation)) {
+            call.resolve();
+        } else {
+            rejectConnect(
+                call,
+                "CONNECTION_FAILED",
+                "Wi-Fi connection attempt was superseded by a newer request.",
+                "request",
+                null,
+                null
+            );
+        }
+        releaseConnectReservation(call);
+    }
+
     private void rejectConnectAndClear(PluginCall call, String code, String message, String stage) {
         clearConnectReservation();
         rejectConnect(call, code, message, stage, null, null);
@@ -1643,22 +1673,23 @@ public class CapacitorWifiPlugin extends Plugin {
         PluginCall call;
         Boolean autoRouteTraffic;
         synchronized (connectLock) {
-            if (!connectAttemptGeneration.isCurrent(generation)) {
-                return;
-            }
             if (connectCompleted == null || !connectCompleted.compareAndSet(false, true)) {
                 return;
             }
             call = activeConnectCall;
             autoRouteTraffic = pendingAutoRouteTraffic;
-            activeConnectCall = null;
-            pendingConnectSsid = null;
-            pendingAutoRouteTraffic = null;
         }
 
         clearConnectTimeout();
         clearSsidVerification();
         removeLocalOnlyFailureListener();
+
+        if (!connectAttemptGeneration.isCurrent(generation)) {
+            processNetworkBinding.unbindIfMatches(connectivityManager, null);
+            unregisterLegacyBoundNetworkLossCallback();
+            settleConnectSuccessCall(generation, call);
+            return;
+        }
 
         // Legacy path: bind after SSID confirmation when requested.
         if (!keepCallbackOnSuccess && autoRouteTraffic != null && autoRouteTraffic) {
@@ -1685,17 +1716,20 @@ public class CapacitorWifiPlugin extends Plugin {
                         null,
                         null
                     );
+                    releaseConnectReservation(call);
                 }
                 return;
             }
             if (activeNetwork != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 if (!connectAttemptGeneration.isCurrent(generation)) {
                     processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                    settleConnectSuccessCall(generation, call);
                     return;
                 }
                 try {
                     if (!registerLegacyBoundNetworkLossCallback(generation, activeNetwork)) {
                         processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                        settleConnectSuccessCall(generation, call);
                         return;
                     }
                 } catch (RuntimeException e) {
@@ -1711,11 +1745,13 @@ public class CapacitorWifiPlugin extends Plugin {
                             e.getMessage()
                         );
                     }
+                    releaseConnectReservation(call);
                     return;
                 }
                 if (!connectAttemptGeneration.isCurrent(generation)) {
                     processNetworkBinding.unbindIfMatches(connectivityManager, null);
                     unregisterLegacyBoundNetworkLossCallback();
+                    settleConnectSuccessCall(generation, call);
                     return;
                 }
                 if (connectivityManager.getNetworkCapabilities(activeNetwork) == null) {
@@ -1731,6 +1767,7 @@ public class CapacitorWifiPlugin extends Plugin {
                             null
                         );
                     }
+                    releaseConnectReservation(call);
                     return;
                 }
             }
@@ -1740,9 +1777,7 @@ public class CapacitorWifiPlugin extends Plugin {
             // Legacy connect does not keep a NetworkCallback.
         }
 
-        if (call != null && connectAttemptGeneration.isCurrent(generation)) {
-            call.resolve();
-        }
+        settleConnectSuccessCall(generation, call);
     }
 
     private void completeConnectFailure(
