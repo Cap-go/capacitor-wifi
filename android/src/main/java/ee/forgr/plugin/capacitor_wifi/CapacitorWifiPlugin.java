@@ -1741,7 +1741,28 @@ public class CapacitorWifiPlugin extends Plugin {
                 try {
                     if (!registerLegacyBoundNetworkLossCallback(generation, activeNetwork)) {
                         processNetworkBinding.unbindIfMatches(connectivityManager, null);
-                        settleConnectSuccessCall(generation, call);
+                        if (call != null) {
+                            if (connectAttemptGeneration.isCurrent(generation)) {
+                                rejectConnect(
+                                    call,
+                                    "PROCESS_NETWORK_BIND_FAILED",
+                                    "Failed to monitor the connected Wi-Fi network for process routing.",
+                                    "routing",
+                                    null,
+                                    null
+                                );
+                            } else {
+                                rejectConnect(
+                                    call,
+                                    "CONNECTION_FAILED",
+                                    "Wi-Fi connection attempt was superseded by a newer request.",
+                                    "request",
+                                    null,
+                                    null
+                                );
+                            }
+                            releaseConnectReservation(call);
+                        }
                         return;
                     }
                 } catch (RuntimeException e) {

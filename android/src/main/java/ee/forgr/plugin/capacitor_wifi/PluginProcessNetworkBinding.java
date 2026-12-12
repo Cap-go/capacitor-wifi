@@ -50,8 +50,8 @@ final class PluginProcessNetworkBinding {
 
     BindResult bind(ConnectivityBindingGateway connectivityManager, Object network) {
         synchronized (lock) {
-            unbindIfMatchesLocked(connectivityManager, null);
             try {
+                unbindIfMatchesLocked(connectivityManager, null);
                 boolean bound = connectivityManager.bindProcessToNetwork(network);
                 if (bound) {
                     boundNetwork = network;
@@ -59,6 +59,16 @@ final class PluginProcessNetworkBinding {
                 }
                 return BindResult.RETURNED_FALSE;
             } catch (RuntimeException e) {
+                Object processBound = connectivityManager.getBoundNetworkForProcess();
+                if (network != null && processBound != null && network.equals(processBound)) {
+                    boundNetwork = network;
+                    try {
+                        connectivityManager.bindProcessToNetwork(null);
+                    } catch (RuntimeException ignored) {
+                        // rollback failed; drop tracked ownership without clearing an unrelated binding
+                    }
+                    boundNetwork = null;
+                }
                 return BindResult.THREW;
             }
         }
