@@ -110,6 +110,18 @@ public class PluginProcessNetworkBindingTest {
     }
 
     @Test
+    public void bind_rollsBackNativeBindingWhenBindThrowsAfterInstall() {
+        String pluginNetwork = "net-10";
+        connectivityManager.throwAfterInstallingBind = true;
+
+        assertEquals(PluginProcessNetworkBinding.BindResult.THREW, binding.bind(connectivityManager, pluginNetwork));
+
+        assertNull(binding.getBoundNetwork());
+        assertNull(connectivityManager.processBound);
+        assertEquals(1, connectivityManager.unbindCalls);
+    }
+
+    @Test
     public void bind_replacesPreviousBindingBeforeAttachingNewNetwork() {
         String first = "net-6";
         String second = "net-7";
@@ -132,6 +144,7 @@ public class PluginProcessNetworkBindingTest {
 
         boolean bindSucceeds = true;
         boolean throwOnBind = false;
+        boolean throwAfterInstallingBind = false;
         int unbindCalls = 0;
 
         void setProcessBound(@Nullable Object network) {
@@ -142,6 +155,10 @@ public class PluginProcessNetworkBindingTest {
         public boolean bindProcessToNetwork(@Nullable Object network) {
             if (throwOnBind) {
                 throw new RuntimeException("bind failed");
+            }
+            if (throwAfterInstallingBind && network != null) {
+                processBound = network;
+                throw new RuntimeException("bind failed after native install");
             }
             if (network == null) {
                 unbindCalls++;
