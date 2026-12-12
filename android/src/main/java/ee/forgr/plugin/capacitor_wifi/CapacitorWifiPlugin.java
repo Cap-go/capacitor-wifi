@@ -79,8 +79,11 @@ public class CapacitorWifiPlugin extends Plugin {
     private ConnectivityManager connectivityManager;
     private BroadcastReceiver scanResultsReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
-    private Network boundNetwork; // Store the network we bound to for unbinding
-    private final Object boundNetworkLock = new Object();
+
+    @Nullable
+    private ConnectivityManager.NetworkCallback legacyProcessBindLossCallback;
+
+    private final PluginProcessNetworkBinding processNetworkBinding = new PluginProcessNetworkBinding();
     private static final String ACTION_WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR = "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR";
     private static final String EXTRA_WIFI_SECURITY = "wifi_security";
     private static final String EXTRA_WIFI_SSID = "wifi_ssid";
@@ -102,6 +105,7 @@ public class CapacitorWifiPlugin extends Plugin {
 
     private final Object ssidCaptureLock = new Object();
     private final Object modernConnectNetworkLock = new Object();
+    private final Object legacyBoundNetworkLossCallbackLock = new Object();
     private int networkCallbackCapturedSsidGeneration = -1;
 
     @Nullable
@@ -124,8 +128,6 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @Nullable
     private volatile String inFlightPermissionCallback;
-
-    // Lock for thread-safe access to boundNetwork
 
     @Override
     public void load() {
@@ -459,7 +461,7 @@ public class CapacitorWifiPlugin extends Plugin {
     @PluginMethod
     public void connect(PluginCall call) {
         synchronized (connectLock) {
-            if (activeConnectCall != null && connectCompleted != null && !connectCompleted.get()) {
+            if (activeConnectCall != null) {
                 rejectConnect(
                     call,
                     "CONNECTION_IN_PROGRESS",
@@ -470,8 +472,15 @@ public class CapacitorWifiPlugin extends Plugin {
                 );
                 return;
             }
-            // Reserve the slot and retire stale NetworkCallbacks before any async permission work.
-            connectAttemptGeneration.invalidateMonitoring();
+        }
+        ConnectValidationFailure validationFailure = validateConnectInputs(call, Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q);
+        if (validationFailure != null) {
+            rejectConnect(call, validationFailure.code, validationFailure.message, validationFailure.stage, null, null);
+            return;
+        }
+        // Retire stale monitoring (and release any owned bind) before any async permission work.
+        invalidateStaleConnectMonitoring();
+        synchronized (connectLock) {
             activeConnectCall = call;
             connectCompleted = new AtomicBoolean(false);
         }
@@ -485,47 +494,19 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @RequiresApi(api = Build.VERSION_CODES.Q)
     private void connectModern(PluginCall call) {
+        ConnectValidationFailure validationFailure = validateConnectInputs(call, true);
+        if (validationFailure != null) {
+            rejectConnectAndClear(call, validationFailure.code, validationFailure.message, validationFailure.stage);
+            return;
+        }
+
         String ssid = call.getString("ssid");
-        if (ssid == null || ssid.isEmpty()) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "SSID is required.", "validation");
-            return;
-        }
-
-        Integer timeoutMs = resolveTimeoutMs(call);
-        if (timeoutMs == null) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "timeoutMs must be a positive number.", "validation");
-            return;
-        }
-
-        if (!wifiManager.isWifiEnabled()) {
-            rejectConnectAndClear(call, "WIFI_DISABLED", "Wi-Fi is disabled.", "request");
-            return;
-        }
-
         String password = call.getString("password");
+        Integer timeoutMs = resolveTimeoutMs(call);
         Boolean isHiddenSsid = call.getBoolean("isHiddenSsid", false);
         Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
 
-        if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
-            return;
-        }
-
-        if (Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()) {
-            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_UNDECLARED_MESSAGE, "permission");
-            return;
-        }
-
         PermissionState localNetworkState = getPermissionState(LocalNetworkPermissionPolicy.ALIAS);
-        if (
-            Boolean.TRUE.equals(autoRouteTraffic) &&
-            requiresLocalNetworkPermissionForAutoRoute() &&
-            localNetworkState == PermissionState.DENIED
-        ) {
-            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
-            return;
-        }
-
         if (
             Boolean.TRUE.equals(autoRouteTraffic) &&
             requiresLocalNetworkPermissionForAutoRoute() &&
@@ -546,6 +527,7 @@ public class CapacitorWifiPlugin extends Plugin {
 
         try {
             // Drop any previous local-only callback so a new request can take over.
+            processNetworkBinding.unbindIfMatches(connectivityManager, null);
             if (networkCallback != null) {
                 try {
                     connectivityManager.unregisterNetworkCallback(networkCallback);
@@ -636,31 +618,17 @@ public class CapacitorWifiPlugin extends Plugin {
             return;
         }
 
+        ConnectValidationFailure validationFailure = validateConnectInputs(call, false);
+        if (validationFailure != null) {
+            rejectConnectAndClear(call, validationFailure.code, validationFailure.message, validationFailure.stage);
+            return;
+        }
+
         String ssid = call.getString("ssid");
-        if (ssid == null || ssid.isEmpty()) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "SSID is required.", "validation");
-            return;
-        }
-
         Integer timeoutMs = resolveTimeoutMs(call);
-        if (timeoutMs == null) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "timeoutMs must be a positive number.", "validation");
-            return;
-        }
-
-        if (!wifiManager.isWifiEnabled()) {
-            rejectConnectAndClear(call, "WIFI_DISABLED", "Wi-Fi is disabled.", "request");
-            return;
-        }
-
-        String password = call.getString("password");
         Boolean isHiddenSsid = call.getBoolean("isHiddenSsid", false);
         Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
-
-        if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
-            return;
-        }
+        String password = call.getString("password");
 
         final int generation = beginConnectAttempt(call, ssid, autoRouteTraffic, timeoutMs);
 
@@ -768,14 +736,10 @@ public class CapacitorWifiPlugin extends Plugin {
                 false
             );
 
-            // Unbind from network if we were bound
-            synchronized (boundNetworkLock) {
-                if (boundNetwork != null) {
-                    connectivityManager.bindProcessToNetwork(null);
-                    boundNetwork = null;
-                    android.util.Log.d("CapacitorWifi", "Unbound process from network");
-                }
+            if (processNetworkBinding.unbindIfMatches(connectivityManager, null)) {
+                android.util.Log.d("CapacitorWifi", "Unbound process from network");
             }
+            unregisterLegacyBoundNetworkLossCallback();
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 if (networkCallback != null) {
@@ -1290,6 +1254,21 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        ConnectHandlerTasks.removePendingCallbacks(connectHandler::removeCallbacks, connectTimeoutRunnable, ssidVerifyRunnable);
+        connectTimeoutRunnable = null;
+        ssidVerifyRunnable = null;
+        synchronized (connectLock) {
+            connectAttemptGeneration.invalidateMonitoring();
+            activeConnectCall = null;
+            connectCompleted = null;
+            pendingConnectSsid = null;
+            pendingAutoRouteTraffic = null;
+        }
+        clearSsidVerification();
+        removeLocalOnlyFailureListener();
+        processNetworkBinding.unbindIfMatches(connectivityManager, null);
+        unregisterLegacyBoundNetworkLossCallback();
+
         if (scanResultsReceiver != null) {
             try {
                 getContext().unregisterReceiver(scanResultsReceiver);
@@ -1309,7 +1288,87 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
+    private void unregisterLegacyBoundNetworkLossCallback() {
+        ConnectivityManager.NetworkCallback callback;
+        synchronized (legacyBoundNetworkLossCallbackLock) {
+            callback = legacyProcessBindLossCallback;
+            legacyProcessBindLossCallback = null;
+        }
+        if (callback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(callback);
+            } catch (Exception ignored) {
+                // already unregistered
+            }
+        }
+    }
+
+    private boolean registerLegacyBoundNetworkLossCallback(int generation, @NonNull final Network boundNetwork) {
+        if (!connectAttemptGeneration.isCurrent(generation)) {
+            return false;
+        }
+        final ConnectivityManager.NetworkCallback callback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onLost(@NonNull Network network) {
+                if (!boundNetwork.equals(network)) {
+                    return;
+                }
+                synchronized (legacyBoundNetworkLossCallbackLock) {
+                    if (legacyProcessBindLossCallback != this) {
+                        return;
+                    }
+                    legacyProcessBindLossCallback = null;
+                }
+                processNetworkBinding.unbindIfMatches(connectivityManager, network);
+                try {
+                    connectivityManager.unregisterNetworkCallback(this);
+                } catch (Exception ignored) {
+                    // already unregistered
+                }
+            }
+        };
+        ConnectivityManager.NetworkCallback previousCallback;
+        synchronized (legacyBoundNetworkLossCallbackLock) {
+            previousCallback = legacyProcessBindLossCallback;
+            legacyProcessBindLossCallback = callback;
+        }
+        if (previousCallback != null) {
+            try {
+                connectivityManager.unregisterNetworkCallback(previousCallback);
+            } catch (Exception ignored) {
+                // already unregistered
+            }
+        }
+        NetworkRequest request = new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build();
+        try {
+            connectivityManager.registerNetworkCallback(request, callback);
+        } catch (RuntimeException e) {
+            synchronized (legacyBoundNetworkLossCallbackLock) {
+                if (legacyProcessBindLossCallback == callback) {
+                    legacyProcessBindLossCallback = null;
+                }
+            }
+            throw e;
+        }
+        synchronized (legacyBoundNetworkLossCallbackLock) {
+            if (legacyProcessBindLossCallback != callback || !connectAttemptGeneration.isCurrent(generation)) {
+                try {
+                    connectivityManager.unregisterNetworkCallback(callback);
+                } catch (Exception ignored) {
+                    // already unregistered
+                }
+                if (legacyProcessBindLossCallback == callback) {
+                    legacyProcessBindLossCallback = null;
+                }
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void invalidateStaleConnectMonitoring() {
+        processNetworkBinding.unbindIfMatches(connectivityManager, null);
+        unregisterLegacyBoundNetworkLossCallback();
         synchronized (connectLock) {
             connectAttemptGeneration.invalidateMonitoring();
         }
@@ -1344,6 +1403,29 @@ public class CapacitorWifiPlugin extends Plugin {
         clearSsidVerification();
     }
 
+    private void releaseConnectReservation(@Nullable PluginCall settledCall) {
+        synchronized (connectLock) {
+            if (settledCall != null && activeConnectCall != settledCall) {
+                return;
+            }
+            activeConnectCall = null;
+            pendingConnectSsid = null;
+            pendingAutoRouteTraffic = null;
+        }
+    }
+
+    private void settleConnectSuccessCall(int generation, @Nullable PluginCall call) {
+        if (call == null) {
+            return;
+        }
+        if (connectAttemptGeneration.isCurrent(generation)) {
+            call.resolve();
+        } else {
+            rejectConnect(call, "CONNECTION_FAILED", "Wi-Fi connection attempt was superseded by a newer request.", "request", null, null);
+        }
+        releaseConnectReservation(call);
+    }
+
     private void rejectConnectAndClear(PluginCall call, String code, String message, String stage) {
         clearConnectReservation();
         rejectConnect(call, code, message, stage, null, null);
@@ -1358,6 +1440,60 @@ public class CapacitorWifiPlugin extends Plugin {
             return null;
         }
         return timeoutMs;
+    }
+
+    private static final class ConnectValidationFailure {
+
+        final String code;
+        final String message;
+        final String stage;
+
+        ConnectValidationFailure(String code, String message, String stage) {
+            this.code = code;
+            this.message = message;
+            this.stage = stage;
+        }
+    }
+
+    @Nullable
+    private ConnectValidationFailure validateConnectInputs(PluginCall call, boolean modern) {
+        String ssid = call.getString("ssid");
+        if (ssid == null || ssid.isEmpty()) {
+            return new ConnectValidationFailure("INVALID_CONFIGURATION", "SSID is required.", "validation");
+        }
+
+        if (resolveTimeoutMs(call) == null) {
+            return new ConnectValidationFailure("INVALID_CONFIGURATION", "timeoutMs must be a positive number.", "validation");
+        }
+
+        if (!wifiManager.isWifiEnabled()) {
+            return new ConnectValidationFailure("WIFI_DISABLED", "Wi-Fi is disabled.", "request");
+        }
+
+        String password = call.getString("password");
+        if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
+            return new ConnectValidationFailure("INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
+        }
+
+        if (modern) {
+            Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
+            if (
+                Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()
+            ) {
+                return new ConnectValidationFailure("PERMISSION_DENIED", LOCAL_NETWORK_UNDECLARED_MESSAGE, "permission");
+            }
+
+            PermissionState localNetworkState = getPermissionState(LocalNetworkPermissionPolicy.ALIAS);
+            if (
+                Boolean.TRUE.equals(autoRouteTraffic) &&
+                requiresLocalNetworkPermissionForAutoRoute() &&
+                localNetworkState == PermissionState.DENIED
+            ) {
+                return new ConnectValidationFailure("PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
+            }
+        }
+
+        return null;
     }
 
     private boolean isValidWpaPassphrase(String password) {
@@ -1555,32 +1691,119 @@ public class CapacitorWifiPlugin extends Plugin {
             }
             call = activeConnectCall;
             autoRouteTraffic = pendingAutoRouteTraffic;
-            activeConnectCall = null;
-            pendingConnectSsid = null;
-            pendingAutoRouteTraffic = null;
         }
 
         clearConnectTimeout();
         clearSsidVerification();
         removeLocalOnlyFailureListener();
 
+        if (!connectAttemptGeneration.isCurrent(generation)) {
+            processNetworkBinding.unbindIfMatches(connectivityManager, null);
+            unregisterLegacyBoundNetworkLossCallback();
+            settleConnectSuccessCall(generation, call);
+            return;
+        }
+
         // Legacy path: bind after SSID confirmation when requested.
         if (!keepCallbackOnSuccess && autoRouteTraffic != null && autoRouteTraffic) {
-            try {
-                synchronized (boundNetworkLock) {
-                    if (boundNetwork != null) {
-                        connectivityManager.bindProcessToNetwork(null);
+            Network activeNetwork = network != null ? network : connectivityManager.getActiveNetwork();
+            if (
+                activeNetwork == null ||
+                processNetworkBinding.bind(connectivityManager, activeNetwork) != PluginProcessNetworkBinding.BindResult.SUCCESS
+            ) {
+                processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                if (!keepCallbackOnSuccess && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        connectivityManager.unregisterNetworkCallback(networkCallback);
+                    } catch (Exception ignored) {
+                        // already unregistered
                     }
-                    Network activeNetwork = network != null ? network : connectivityManager.getActiveNetwork();
-                    if (activeNetwork != null) {
-                        boolean bound = connectivityManager.bindProcessToNetwork(activeNetwork);
-                        if (bound) {
-                            boundNetwork = activeNetwork;
-                        }
-                    }
+                    networkCallback = null;
                 }
-            } catch (Exception e) {
-                android.util.Log.e("CapacitorWifi", "Failed to bind process to network: " + e.getMessage());
+                if (call != null) {
+                    rejectConnect(
+                        call,
+                        "PROCESS_NETWORK_BIND_FAILED",
+                        "Failed to bind app traffic to the connected Wi-Fi network.",
+                        "routing",
+                        null,
+                        null
+                    );
+                    releaseConnectReservation(call);
+                }
+                return;
+            }
+            if (activeNetwork != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                if (!connectAttemptGeneration.isCurrent(generation)) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                    settleConnectSuccessCall(generation, call);
+                    return;
+                }
+                try {
+                    if (!registerLegacyBoundNetworkLossCallback(generation, activeNetwork)) {
+                        processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                        if (call != null) {
+                            if (connectAttemptGeneration.isCurrent(generation)) {
+                                rejectConnect(
+                                    call,
+                                    "PROCESS_NETWORK_BIND_FAILED",
+                                    "Failed to monitor the connected Wi-Fi network for process routing.",
+                                    "routing",
+                                    null,
+                                    null
+                                );
+                            } else {
+                                rejectConnect(
+                                    call,
+                                    "CONNECTION_FAILED",
+                                    "Wi-Fi connection attempt was superseded by a newer request.",
+                                    "request",
+                                    null,
+                                    null
+                                );
+                            }
+                            releaseConnectReservation(call);
+                        }
+                        return;
+                    }
+                } catch (RuntimeException e) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                    unregisterLegacyBoundNetworkLossCallback();
+                    if (call != null) {
+                        rejectConnect(
+                            call,
+                            "PROCESS_NETWORK_BIND_FAILED",
+                            "Failed to monitor the connected Wi-Fi network for process routing.",
+                            "routing",
+                            null,
+                            e.getMessage()
+                        );
+                    }
+                    releaseConnectReservation(call);
+                    return;
+                }
+                if (!connectAttemptGeneration.isCurrent(generation)) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, null);
+                    unregisterLegacyBoundNetworkLossCallback();
+                    settleConnectSuccessCall(generation, call);
+                    return;
+                }
+                if (connectivityManager.getNetworkCapabilities(activeNetwork) == null) {
+                    processNetworkBinding.unbindIfMatches(connectivityManager, activeNetwork);
+                    unregisterLegacyBoundNetworkLossCallback();
+                    if (call != null) {
+                        rejectConnect(
+                            call,
+                            "PROCESS_NETWORK_BIND_FAILED",
+                            "Connected Wi-Fi network was lost before routing could be confirmed.",
+                            "routing",
+                            null,
+                            null
+                        );
+                    }
+                    releaseConnectReservation(call);
+                    return;
+                }
             }
         }
 
@@ -1588,9 +1811,7 @@ public class CapacitorWifiPlugin extends Plugin {
             // Legacy connect does not keep a NetworkCallback.
         }
 
-        if (call != null) {
-            call.resolve();
-        }
+        settleConnectSuccessCall(generation, call);
     }
 
     private void completeConnectFailure(
@@ -1619,6 +1840,8 @@ public class CapacitorWifiPlugin extends Plugin {
         clearConnectTimeout();
         clearSsidVerification();
         removeLocalOnlyFailureListener();
+        processNetworkBinding.unbindIfMatches(connectivityManager, null);
+        unregisterLegacyBoundNetworkLossCallback();
 
         if (cleanupNetworkCallback && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
@@ -1656,17 +1879,11 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void clearConnectTimeout() {
-        if (connectTimeoutRunnable != null) {
-            connectHandler.removeCallbacks(connectTimeoutRunnable);
-            connectTimeoutRunnable = null;
-        }
+        connectTimeoutRunnable = ConnectHandlerTasks.clearCallback(connectHandler::removeCallbacks, connectTimeoutRunnable);
     }
 
     private void clearSsidVerification() {
-        if (ssidVerifyRunnable != null) {
-            connectHandler.removeCallbacks(ssidVerifyRunnable);
-            ssidVerifyRunnable = null;
-        }
+        ssidVerifyRunnable = ConnectHandlerTasks.clearCallback(connectHandler::removeCallbacks, ssidVerifyRunnable);
     }
 
     private void removeLocalOnlyFailureListener() {
@@ -1747,19 +1964,17 @@ public class CapacitorWifiPlugin extends Plugin {
             }
 
             if (autoRouteTraffic != null && autoRouteTraffic) {
-                try {
-                    synchronized (boundNetworkLock) {
-                        if (boundNetwork != null) {
-                            connectivityManager.bindProcessToNetwork(null);
-                        }
-
-                        boolean bound = connectivityManager.bindProcessToNetwork(network);
-                        if (bound) {
-                            boundNetwork = network;
-                        }
-                    }
-                } catch (Exception e) {
-                    android.util.Log.e("CapacitorWifi", "Failed to bind process to network: " + e.getMessage());
+                if (processNetworkBinding.bind(connectivityManager, network) != PluginProcessNetworkBinding.BindResult.SUCCESS) {
+                    completeConnectFailure(
+                        generation,
+                        "PROCESS_NETWORK_BIND_FAILED",
+                        "Failed to bind app traffic to the connected Wi-Fi network.",
+                        "routing",
+                        null,
+                        null,
+                        true
+                    );
+                    return;
                 }
             }
 
@@ -1782,6 +1997,9 @@ public class CapacitorWifiPlugin extends Plugin {
                     networkCallbackCapturedSsidGeneration = -1;
                     networkCallbackCapturedSsid = null;
                 }
+            }
+            if (autoRouteTraffic != null && autoRouteTraffic) {
+                processNetworkBinding.unbindIfMatches(connectivityManager, network);
             }
         }
 
