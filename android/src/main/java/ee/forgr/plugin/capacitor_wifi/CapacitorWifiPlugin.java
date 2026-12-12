@@ -473,10 +473,7 @@ public class CapacitorWifiPlugin extends Plugin {
                 return;
             }
         }
-        ConnectValidationFailure validationFailure = validateConnectInputs(
-            call,
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        );
+        ConnectValidationFailure validationFailure = validateConnectInputs(call, Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q);
         if (validationFailure != null) {
             rejectConnect(call, validationFailure.code, validationFailure.message, validationFailure.stage, null, null);
             return;
@@ -1479,7 +1476,9 @@ public class CapacitorWifiPlugin extends Plugin {
 
         if (modern) {
             Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
-            if (Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()) {
+            if (
+                Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()
+            ) {
                 return new ConnectValidationFailure("PERMISSION_DENIED", LOCAL_NETWORK_UNDECLARED_MESSAGE, "permission");
             }
 
