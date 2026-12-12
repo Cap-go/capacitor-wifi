@@ -501,6 +501,7 @@ public class CapacitorWifiPlugin extends Plugin {
         }
 
         String ssid = call.getString("ssid");
+        String password = call.getString("password");
         Integer timeoutMs = resolveTimeoutMs(call);
         Boolean isHiddenSsid = call.getBoolean("isHiddenSsid", false);
         Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
