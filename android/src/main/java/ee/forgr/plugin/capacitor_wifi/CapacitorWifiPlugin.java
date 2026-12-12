@@ -1458,14 +1458,7 @@ public class CapacitorWifiPlugin extends Plugin {
         if (connectAttemptGeneration.isCurrent(generation)) {
             call.resolve();
         } else {
-            rejectConnect(
-                call,
-                "CONNECTION_FAILED",
-                "Wi-Fi connection attempt was superseded by a newer request.",
-                "request",
-                null,
-                null
-            );
+            rejectConnect(call, "CONNECTION_FAILED", "Wi-Fi connection attempt was superseded by a newer request.", "request", null, null);
         }
         releaseConnectReservation(call);
     }
