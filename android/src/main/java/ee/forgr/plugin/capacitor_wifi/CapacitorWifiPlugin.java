@@ -473,6 +473,14 @@ public class CapacitorWifiPlugin extends Plugin {
                 return;
             }
         }
+        ConnectValidationFailure validationFailure = validateConnectInputs(
+            call,
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        );
+        if (validationFailure != null) {
+            rejectConnect(call, validationFailure.code, validationFailure.message, validationFailure.stage, null, null);
+            return;
+        }
         // Retire stale monitoring (and release any owned bind) before any async permission work.
         invalidateStaleConnectMonitoring();
         synchronized (connectLock) {
@@ -489,47 +497,18 @@ public class CapacitorWifiPlugin extends Plugin {
 
     @RequiresApi(api = Build.VERSION_CODES.Q)
     private void connectModern(PluginCall call) {
+        ConnectValidationFailure validationFailure = validateConnectInputs(call, true);
+        if (validationFailure != null) {
+            rejectConnectAndClear(call, validationFailure.code, validationFailure.message, validationFailure.stage);
+            return;
+        }
+
         String ssid = call.getString("ssid");
-        if (ssid == null || ssid.isEmpty()) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "SSID is required.", "validation");
-            return;
-        }
-
         Integer timeoutMs = resolveTimeoutMs(call);
-        if (timeoutMs == null) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "timeoutMs must be a positive number.", "validation");
-            return;
-        }
-
-        if (!wifiManager.isWifiEnabled()) {
-            rejectConnectAndClear(call, "WIFI_DISABLED", "Wi-Fi is disabled.", "request");
-            return;
-        }
-
-        String password = call.getString("password");
         Boolean isHiddenSsid = call.getBoolean("isHiddenSsid", false);
         Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
 
-        if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
-            return;
-        }
-
-        if (Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()) {
-            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_UNDECLARED_MESSAGE, "permission");
-            return;
-        }
-
         PermissionState localNetworkState = getPermissionState(LocalNetworkPermissionPolicy.ALIAS);
-        if (
-            Boolean.TRUE.equals(autoRouteTraffic) &&
-            requiresLocalNetworkPermissionForAutoRoute() &&
-            localNetworkState == PermissionState.DENIED
-        ) {
-            rejectConnectAndClear(call, "PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
-            return;
-        }
-
         if (
             Boolean.TRUE.equals(autoRouteTraffic) &&
             requiresLocalNetworkPermissionForAutoRoute() &&
@@ -641,31 +620,17 @@ public class CapacitorWifiPlugin extends Plugin {
             return;
         }
 
+        ConnectValidationFailure validationFailure = validateConnectInputs(call, false);
+        if (validationFailure != null) {
+            rejectConnectAndClear(call, validationFailure.code, validationFailure.message, validationFailure.stage);
+            return;
+        }
+
         String ssid = call.getString("ssid");
-        if (ssid == null || ssid.isEmpty()) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "SSID is required.", "validation");
-            return;
-        }
-
         Integer timeoutMs = resolveTimeoutMs(call);
-        if (timeoutMs == null) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "timeoutMs must be a positive number.", "validation");
-            return;
-        }
-
-        if (!wifiManager.isWifiEnabled()) {
-            rejectConnectAndClear(call, "WIFI_DISABLED", "Wi-Fi is disabled.", "request");
-            return;
-        }
-
-        String password = call.getString("password");
         Boolean isHiddenSsid = call.getBoolean("isHiddenSsid", false);
         Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
-
-        if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
-            rejectConnectAndClear(call, "INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
-            return;
-        }
+        String password = call.getString("password");
 
         final int generation = beginConnectAttempt(call, ssid, autoRouteTraffic, timeoutMs);
 
@@ -1477,6 +1442,58 @@ public class CapacitorWifiPlugin extends Plugin {
             return null;
         }
         return timeoutMs;
+    }
+
+    private static final class ConnectValidationFailure {
+
+        final String code;
+        final String message;
+        final String stage;
+
+        ConnectValidationFailure(String code, String message, String stage) {
+            this.code = code;
+            this.message = message;
+            this.stage = stage;
+        }
+    }
+
+    @Nullable
+    private ConnectValidationFailure validateConnectInputs(PluginCall call, boolean modern) {
+        String ssid = call.getString("ssid");
+        if (ssid == null || ssid.isEmpty()) {
+            return new ConnectValidationFailure("INVALID_CONFIGURATION", "SSID is required.", "validation");
+        }
+
+        if (resolveTimeoutMs(call) == null) {
+            return new ConnectValidationFailure("INVALID_CONFIGURATION", "timeoutMs must be a positive number.", "validation");
+        }
+
+        if (!wifiManager.isWifiEnabled()) {
+            return new ConnectValidationFailure("WIFI_DISABLED", "Wi-Fi is disabled.", "request");
+        }
+
+        String password = call.getString("password");
+        if (password != null && !password.isEmpty() && !isValidWpaPassphrase(password)) {
+            return new ConnectValidationFailure("INVALID_CONFIGURATION", "Invalid WPA passphrase format.", "validation");
+        }
+
+        if (modern) {
+            Boolean autoRouteTraffic = call.getBoolean("autoRouteTraffic", false);
+            if (Boolean.TRUE.equals(autoRouteTraffic) && requiresLocalNetworkPermissionForAutoRoute() && !isLocalNetworkPermissionDeclared()) {
+                return new ConnectValidationFailure("PERMISSION_DENIED", LOCAL_NETWORK_UNDECLARED_MESSAGE, "permission");
+            }
+
+            PermissionState localNetworkState = getPermissionState(LocalNetworkPermissionPolicy.ALIAS);
+            if (
+                Boolean.TRUE.equals(autoRouteTraffic) &&
+                requiresLocalNetworkPermissionForAutoRoute() &&
+                localNetworkState == PermissionState.DENIED
+            ) {
+                return new ConnectValidationFailure("PERMISSION_DENIED", LOCAL_NETWORK_DENIED_MESSAGE, "permission");
+            }
+        }
+
+        return null;
     }
 
     private boolean isValidWpaPassphrase(String password) {
