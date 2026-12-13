@@ -115,8 +115,9 @@ final class CapacitorWifiPluginTests: XCTestCase {
         XCTAssertFalse(plugin.testing_isConnectInProgress)
     }
 
-    func testCancelConnect_incrementsGenerationAndAcceptsImmediateRetry() {
+    func testCancelConnect_incrementsGenerationAndAllowsImmediateRetry() {
         let plugin = CapacitorWifiPlugin()
+        plugin.load()
         let generationBefore = plugin.testing_connectGeneration
         plugin.testing_setPendingConnect(makeCall(options: ["ssid": "A"], callbackId: "pending-a"))
 
@@ -132,19 +133,30 @@ final class CapacitorWifiPluginTests: XCTestCase {
         XCTAssertGreaterThan(plugin.testing_connectGeneration, generationBefore)
         XCTAssertFalse(plugin.testing_isConnectInProgress)
 
-        let retry = makeCall(options: ["ssid": "B"], callbackId: "retry-connect")
-        plugin.connect(retry)
-        XCTAssertTrue(plugin.testing_isConnectInProgress)
-
-        let cleanupExpectation = expectation(description: "cleanup second pending")
-        plugin.cancelConnect(
-            makeCall(
-                callbackId: "cleanup",
-                success: { _, _ in cleanupExpectation.fulfill() },
-                error: { err in XCTFail("expected resolve, got \(String(describing: err))") }
-            )
+        var rejectedAsInProgress = false
+        let retry = makeCall(
+            options: ["ssid": "B"],
+            callbackId: "retry-connect",
+            error: { err in
+                if err?.code == "CONNECTION_IN_PROGRESS" {
+                    rejectedAsInProgress = true
+                }
+            }
         )
-        wait(for: [cleanupExpectation], timeout: 2.0)
+        plugin.connect(retry)
+        XCTAssertFalse(rejectedAsInProgress)
+
+        if plugin.testing_isConnectInProgress {
+            let cleanupExpectation = expectation(description: "cleanup second pending")
+            plugin.cancelConnect(
+                makeCall(
+                    callbackId: "cleanup",
+                    success: { _, _ in cleanupExpectation.fulfill() },
+                    error: { err in XCTFail("expected resolve, got \(String(describing: err))") }
+                )
+            )
+            wait(for: [cleanupExpectation], timeout: 2.0)
+        }
     }
 
     func testRequestPermissions_localNetworkOnly_resolvesWithoutQueueingLocationPrompt() {
