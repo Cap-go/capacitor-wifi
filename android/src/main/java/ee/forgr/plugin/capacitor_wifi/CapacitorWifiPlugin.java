@@ -457,9 +457,46 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void cancelConnect(PluginCall call) {
+        localNetworkPermissionEpoch.incrementAndGet();
+
+        PluginCall pendingCall = null;
+        synchronized (connectLock) {
+            if (!ConnectPendingState.hasPendingConnect(activeConnectCall, connectCompleted)) {
+                call.resolve();
+                return;
+            }
+            pendingCall = activeConnectCall;
+            activeConnectCall = null;
+            connectCompleted = null;
+            pendingConnectSsid = null;
+            pendingAutoRouteTraffic = null;
+            if (pendingCall != null && pendingCall.getCallbackId() != null) {
+                localNetworkPermissionEpochByCallId.remove(pendingCall.getCallbackId());
+            }
+        }
+
+        invalidateStaleConnectMonitoring();
+        releaseCancelledAttemptRouting();
+        clearConnectTimeout();
+
+        if (pendingCall != null) {
+            rejectConnect(
+                pendingCall,
+                ConnectPendingState.CONNECTION_CANCELLED_CODE,
+                "Wi-Fi connection attempt was cancelled.",
+                "request",
+                null,
+                null
+            );
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void connect(PluginCall call) {
         synchronized (connectLock) {
-            if (activeConnectCall != null && connectCompleted != null && !connectCompleted.get()) {
+            if (ConnectPendingState.hasPendingConnect(activeConnectCall, connectCompleted)) {
                 rejectConnect(
                     call,
                     "CONNECTION_IN_PROGRESS",
@@ -1306,6 +1343,16 @@ public class CapacitorWifiPlugin extends Plugin {
                 // Callback not registered
             }
             networkCallback = null;
+        }
+    }
+
+    private void releaseCancelledAttemptRouting() {
+        synchronized (boundNetworkLock) {
+            if (boundNetwork != null) {
+                connectivityManager.bindProcessToNetwork(null);
+                boundNetwork = null;
+                android.util.Log.d("CapacitorWifi", "Unbound process from network after cancelConnect");
+            }
         }
     }
 

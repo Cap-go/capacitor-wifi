@@ -124,6 +124,7 @@ Android 17 (API 37) blocks local network traffic (for example a WebView talking 
 
 * [`addNetwork(...)`](#addnetwork)
 * [`connect(...)`](#connect)
+* [`cancelConnect()`](#cancelconnect)
 * [`disconnect(...)`](#disconnect)
 * [`getAvailableNetworks()`](#getavailablenetworks)
 * [`getIpAddress()`](#getipaddress)
@@ -197,6 +198,31 @@ otherwise the plugin returns `CONNECTION_FAILED`.
 | **`options`** | <code><a href="#connectoptions">ConnectOptions</a></code> | - Connection options |
 
 **Since:** 7.0.0
+
+--------------------
+
+
+### cancelConnect()
+
+```typescript
+cancelConnect() => Promise<void>
+```
+
+Cancel a pending {@link connect} call without disconnecting an established network.
+
+If a connection attempt is still in progress, the pending `connect()` rejects once with
+{@link WifiConnectionErrorCode.CONNECTION_CANCELLED}. Timers, SSID verification, network
+requests, listeners, and temporary routing owned by that attempt are torn down. Pending plugin
+state is cleared before this method resolves so another `connect()` (including to the same
+SSID) can start immediately.
+
+If no attempt is pending or it already completed, this resolves without changing the current
+Wi-Fi association. Repeated calls are safe.
+
+The OS may keep a system consent dialog open or finish work already started; this API only
+guarantees plugin state and promises.
+
+**Since:** 9.2.0
 
 --------------------
 

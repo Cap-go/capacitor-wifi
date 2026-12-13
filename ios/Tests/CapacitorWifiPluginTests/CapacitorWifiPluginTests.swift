@@ -65,6 +65,88 @@ final class CapacitorWifiPluginTests: XCTestCase {
         XCTAssertTrue(plugin.shouldRequestLocationPermission(for: makeCall()))
     }
 
+    func testCancelConnect_withNoPendingAttempt_resolvesWithoutError() {
+        let plugin = CapacitorWifiPlugin()
+        let expectation = expectation(description: "cancelConnect resolves")
+        let call = makeCall(
+            callbackId: "test-cancel-idle",
+            success: { _, _ in
+                expectation.fulfill()
+            },
+            error: { err in
+                XCTFail("expected resolve, got \(String(describing: err))")
+            }
+        )
+        XCTAssertFalse(plugin.testing_isConnectInProgress)
+        plugin.cancelConnect(call)
+        wait(for: [expectation], timeout: 2.0)
+        XCTAssertFalse(plugin.testing_isConnectInProgress)
+    }
+
+    func testCancelConnect_rejectsPendingConnectWithConnectionCancelled() {
+        let plugin = CapacitorWifiPlugin()
+        let connectExpectation = expectation(description: "connect rejected cancelled")
+        let pendingConnect = makeCall(
+            options: ["ssid": "TestSSID"],
+            callbackId: "test-pending-connect",
+            success: { _, _ in
+                XCTFail("pending connect should reject")
+            },
+            error: { err in
+                XCTAssertEqual(err?.code, "CONNECTION_CANCELLED")
+                connectExpectation.fulfill()
+            }
+        )
+        plugin.testing_setPendingConnect(pendingConnect)
+        XCTAssertTrue(plugin.testing_isConnectInProgress)
+
+        let cancelExpectation = expectation(description: "cancelConnect resolves")
+        let cancelCall = makeCall(
+            callbackId: "test-cancel-active",
+            success: { _, _ in
+                cancelExpectation.fulfill()
+            },
+            error: { err in
+                XCTFail("expected resolve, got \(String(describing: err))")
+            }
+        )
+        plugin.cancelConnect(cancelCall)
+        wait(for: [connectExpectation, cancelExpectation], timeout: 2.0)
+        XCTAssertFalse(plugin.testing_isConnectInProgress)
+    }
+
+    func testCancelConnect_incrementsGenerationAndAcceptsImmediateRetry() {
+        let plugin = CapacitorWifiPlugin()
+        let generationBefore = plugin.testing_connectGeneration
+        plugin.testing_setPendingConnect(makeCall(options: ["ssid": "A"], callbackId: "pending-a"))
+
+        let cancelExpectation = expectation(description: "cancel")
+        plugin.cancelConnect(
+            makeCall(
+                callbackId: "cancel-for-retry",
+                success: { _, _ in cancelExpectation.fulfill() },
+                error: { err in XCTFail("expected resolve, got \(String(describing: err))") }
+            )
+        )
+        wait(for: [cancelExpectation], timeout: 2.0)
+        XCTAssertGreaterThan(plugin.testing_connectGeneration, generationBefore)
+        XCTAssertFalse(plugin.testing_isConnectInProgress)
+
+        let retry = makeCall(options: ["ssid": "B"], callbackId: "retry-connect")
+        plugin.connect(retry)
+        XCTAssertTrue(plugin.testing_isConnectInProgress)
+
+        let cleanupExpectation = expectation(description: "cleanup second pending")
+        plugin.cancelConnect(
+            makeCall(
+                callbackId: "cleanup",
+                success: { _, _ in cleanupExpectation.fulfill() },
+                error: { err in XCTFail("expected resolve, got \(String(describing: err))") }
+            )
+        )
+        wait(for: [cleanupExpectation], timeout: 2.0)
+    }
+
     func testRequestPermissions_localNetworkOnly_resolvesWithoutQueueingLocationPrompt() {
         let plugin = CapacitorWifiPlugin()
         let expectation = expectation(description: "resolve localNetwork only")
