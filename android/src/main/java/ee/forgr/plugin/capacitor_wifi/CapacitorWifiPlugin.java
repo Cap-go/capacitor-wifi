@@ -80,6 +80,8 @@ public class CapacitorWifiPlugin extends Plugin {
     private BroadcastReceiver scanResultsReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
     private Network boundNetwork; // Store the network we bound to for unbinding
+    // Connect attempt generation that installed boundNetwork (-1 when none), guarded by boundNetworkLock.
+    private int boundNetworkGeneration = -1;
     private final Object boundNetworkLock = new Object();
     private static final String ACTION_WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR = "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR";
     private static final String EXTRA_WIFI_SECURITY = "wifi_security";
@@ -461,11 +463,13 @@ public class CapacitorWifiPlugin extends Plugin {
         localNetworkPermissionEpoch.incrementAndGet();
 
         PluginCall pendingCall = null;
+        final int cancelledGeneration;
         synchronized (connectLock) {
             if (!ConnectPendingState.hasPendingConnect(activeConnectCall, connectCompleted)) {
                 call.resolve();
                 return;
             }
+            cancelledGeneration = connectAttemptGeneration.current();
             pendingCall = activeConnectCall;
             activeConnectCall = null;
             connectCompleted = null;
@@ -477,7 +481,7 @@ public class CapacitorWifiPlugin extends Plugin {
         }
 
         invalidateStaleConnectMonitoring();
-        releaseCancelledAttemptRouting();
+        releaseCancelledAttemptRouting(cancelledGeneration);
         clearConnectTimeout();
 
         if (pendingCall != null) {
@@ -810,6 +814,7 @@ public class CapacitorWifiPlugin extends Plugin {
                 if (boundNetwork != null) {
                     connectivityManager.bindProcessToNetwork(null);
                     boundNetwork = null;
+                    boundNetworkGeneration = -1;
                     android.util.Log.d("CapacitorWifi", "Unbound process from network");
                 }
             }
@@ -1243,10 +1248,35 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void connectCallback(PluginCall call) {
+        if (call == null) {
+            // The saved call was released while the dialog was open: nobody to resume.
+            return;
+        }
+        // Permission results arrive on the main thread while connect() and cancelConnect() run on the plugin
+        // task queue. Resume on that queue so the reservation check cannot interleave with them.
+        getBridge().execute(() -> resumeLegacyConnectAfterLocationPermission(call));
+    }
+
+    private void resumeLegacyConnectAfterLocationPermission(PluginCall call) {
+        // A cancelled or superseded connect() may still have a queued location launch: only the call that
+        // still owns the active reservation may resume or clear it.
+        if (!ownsActiveConnectReservation(call)) {
+            return;
+        }
         if (getPermissionState("location") == PermissionState.GRANTED) {
             connectLegacy(call);
         } else {
             rejectConnectAndClear(call, "PERMISSION_DENIED", "Location permission is required.", "permission");
+        }
+    }
+
+    private boolean ownsActiveConnectReservation(PluginCall call) {
+        synchronized (connectLock) {
+            return ConnectPendingState.ownsReservation(
+                call.getCallbackId(),
+                activeConnectCall != null ? activeConnectCall.getCallbackId() : null,
+                connectCompleted
+            );
         }
     }
 
@@ -1267,12 +1297,7 @@ public class CapacitorWifiPlugin extends Plugin {
             permissionEpoch = localNetworkPermissionEpochByCallId.remove(call.getCallbackId());
             // disconnect() may have settled this call and a newer connect() may hold the slot now:
             // only the call that still owns the active reservation may resume or clear it.
-            ownsReservation =
-                activeConnectCall != null &&
-                call.getCallbackId() != null &&
-                call.getCallbackId().equals(activeConnectCall.getCallbackId()) &&
-                connectCompleted != null &&
-                !connectCompleted.get();
+            ownsReservation = ownsActiveConnectReservation(call);
         }
         if (permissionEpoch == null || permissionEpoch != localNetworkPermissionEpoch.get() || !ownsReservation) {
             return;
@@ -1346,11 +1371,14 @@ public class CapacitorWifiPlugin extends Plugin {
         }
     }
 
-    private void releaseCancelledAttemptRouting() {
+    // Runs after the attempt generation was invalidated, and onAvailable() re-checks the generation under
+    // boundNetworkLock before binding, so a cancelled attempt can never bind after this returns.
+    private void releaseCancelledAttemptRouting(int cancelledGeneration) {
         synchronized (boundNetworkLock) {
-            if (boundNetwork != null) {
+            if (ConnectPendingState.shouldReleaseBindingOnCancel(boundNetwork != null, boundNetworkGeneration, cancelledGeneration)) {
                 connectivityManager.bindProcessToNetwork(null);
                 boundNetwork = null;
+                boundNetworkGeneration = -1;
                 android.util.Log.d("CapacitorWifi", "Unbound process from network after cancelConnect");
             }
         }
@@ -1623,6 +1651,7 @@ public class CapacitorWifiPlugin extends Plugin {
                         boolean bound = connectivityManager.bindProcessToNetwork(activeNetwork);
                         if (bound) {
                             boundNetwork = activeNetwork;
+                            boundNetworkGeneration = generation;
                         }
                     }
                 }
@@ -1796,13 +1825,20 @@ public class CapacitorWifiPlugin extends Plugin {
             if (autoRouteTraffic != null && autoRouteTraffic) {
                 try {
                     synchronized (boundNetworkLock) {
+                        // cancelConnect() invalidates the generation before it takes this lock, so re-check here.
+                        if (!isCurrentConnectAttempt(generation)) {
+                            return;
+                        }
                         if (boundNetwork != null) {
                             connectivityManager.bindProcessToNetwork(null);
+                            boundNetwork = null;
+                            boundNetworkGeneration = -1;
                         }
 
                         boolean bound = connectivityManager.bindProcessToNetwork(network);
                         if (bound) {
                             boundNetwork = network;
+                            boundNetworkGeneration = generation;
                         }
                     }
                 } catch (Exception e) {

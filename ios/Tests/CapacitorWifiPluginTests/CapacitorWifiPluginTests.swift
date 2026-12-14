@@ -159,6 +159,56 @@ final class CapacitorWifiPluginTests: XCTestCase {
         }
     }
 
+    func testFinishConnectAttempt_claimsActiveAttemptExactlyOnce() {
+        let plugin = CapacitorWifiPlugin()
+        plugin.testing_setPendingConnect(makeCall(options: ["ssid": "A"], callbackId: "claim-once"))
+        let generation = plugin.testing_connectGeneration
+        XCTAssertTrue(plugin.testing_finishConnectAttempt(generation))
+        XCTAssertFalse(plugin.testing_isConnectInProgress)
+        XCTAssertFalse(plugin.testing_finishConnectAttempt(generation))
+    }
+
+    func testFinishConnectAttempt_afterCancelConnectDoesNotClaim() {
+        let plugin = CapacitorWifiPlugin()
+        let rejected = expectation(description: "pending connect rejected once")
+        rejected.expectedFulfillmentCount = 1
+        plugin.testing_setPendingConnect(
+            makeCall(
+                options: ["ssid": "A"],
+                callbackId: "late-result",
+                success: { _, _ in XCTFail("cancelled connect must not resolve") },
+                error: { err in
+                    XCTAssertEqual(err?.code, "CONNECTION_CANCELLED")
+                    rejected.fulfill()
+                }
+            )
+        )
+        let staleGeneration = plugin.testing_connectGeneration
+
+        let cancelled = expectation(description: "cancel resolves")
+        plugin.cancelConnect(
+            makeCall(
+                callbackId: "cancel-late",
+                success: { _, _ in cancelled.fulfill() },
+                error: { err in XCTFail("expected resolve, got \(String(describing: err))") }
+            )
+        )
+        wait(for: [rejected, cancelled], timeout: 2.0)
+
+        // A matching SSID fetch finishing after cancellation must not claim the attempt, so it cannot resolve.
+        XCTAssertFalse(plugin.testing_finishConnectAttempt(staleGeneration))
+    }
+
+    func testFinishConnectAttempt_staleGenerationDoesNotEndNewerAttempt() {
+        let plugin = CapacitorWifiPlugin()
+        plugin.testing_setPendingConnect(makeCall(options: ["ssid": "A"], callbackId: "older"))
+        let older = plugin.testing_connectGeneration
+        plugin.testing_setPendingConnect(makeCall(options: ["ssid": "B"], callbackId: "newer"))
+        XCTAssertFalse(plugin.testing_finishConnectAttempt(older))
+        XCTAssertTrue(plugin.testing_isConnectInProgress)
+        XCTAssertTrue(plugin.testing_finishConnectAttempt(plugin.testing_connectGeneration))
+    }
+
     func testRequestPermissions_localNetworkOnly_resolvesWithoutQueueingLocationPrompt() {
         let plugin = CapacitorWifiPlugin()
         let expectation = expectation(description: "resolve localNetwork only")

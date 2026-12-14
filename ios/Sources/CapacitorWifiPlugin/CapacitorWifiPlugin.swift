@@ -168,7 +168,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 }
 
                 let mapped = self.mapHotspotConfigurationError(error)
-                self.finishConnectAttempt(generation)
+                guard self.finishConnectAttempt(generation) else { return }
                 self.rejectConnect(
                     call,
                     code: mapped.code,
@@ -466,13 +466,22 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         return nil
     }
 
-    private func finishConnectAttempt(_ generation: Int) {
+    /// Atomically claims the active attempt. Returns true only for the caller that ends the attempt, so a
+    /// terminal result is delivered at most once and never after cancelConnect() claimed it.
+    @discardableResult
+    private func finishConnectAttempt(_ generation: Int) -> Bool {
         connectLock.lock()
-        if connectGeneration == generation {
-            connectInProgress = false
-            activeConnectCall = nil
+        defer { connectLock.unlock() }
+        guard connectGeneration == generation, connectInProgress else {
+            return false
         }
-        connectLock.unlock()
+        connectInProgress = false
+        activeConnectCall = nil
+        return true
+    }
+
+    internal func testing_finishConnectAttempt(_ generation: Int) -> Bool {
+        return finishConnectAttempt(generation)
     }
 
     internal func testing_setPendingConnect(_ call: CAPPluginCall) {
@@ -509,7 +518,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 guard self.isCurrentConnectAttempt(generation) else { return }
 
                 if Date() > deadline {
-                    self.finishConnectAttempt(generation)
+                    guard self.finishConnectAttempt(generation) else { return }
                     self.rejectConnect(
                         call,
                         code: "CONNECTION_TIMEOUT",
@@ -523,7 +532,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 }
 
                 if let current = await self.fetchCurrentNetwork()?.ssid, current == expectedSsid {
-                    self.finishConnectAttempt(generation)
+                    guard self.finishConnectAttempt(generation) else { return }
                     call.resolve()
                     return
                 }
