@@ -94,7 +94,7 @@ export interface CapacitorWifiPlugin {
    * @since 9.2.0
    * @example
    * ```typescript
-   * const connectPromise = CapacitorWifi.connect({ ssid: 'MyNetwork', password: 'secret' });
+   * const connectPromise = CapacitorWifi.connect({ ssid: 'MyNetwork', password: 'password123' });
    * await CapacitorWifi.cancelConnect();
    * try {
    *   await connectPromise;
