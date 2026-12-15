@@ -56,24 +56,31 @@ Wi-Fi joins can hang: a system consent dialog waits for the user, a hotspot neve
 - **Retry without waiting**: skip `CONNECTION_IN_PROGRESS` on iOS and start a fresh attempt immediately.
 - **Network pickers**: switch from one SSID to another when the user changes their mind.
 - **Device onboarding**: let people back out of an IoT or smart home pairing flow with a Cancel button.
-- **Screen teardown**: cancel on page leave so a late result never touches stale UI.
+- **Screen teardown**: cancel on page leave to stop a pending attempt. If `connect()` already finished, there is nothing left to cancel, so keep a teardown guard (like `screenActive` below) in your result handlers.
 - **Safe to call anytime**: it resolves even when nothing is pending, so you never need to track state yourself.
 
 ```typescript
 import { CapacitorWifi, WifiConnectionErrorCode } from '@capgo/capacitor-wifi';
 
-const attempt = CapacitorWifi.connect({ ssid: 'MyNetwork', password: 'password123' });
+let screenActive = true;
 
-// Later, when the user taps Cancel:
+// Attach both handlers when the attempt starts, so an early failure is never unhandled.
+const attempt = CapacitorWifi.connect({ ssid: 'MyNetwork', password: wifiPassword }).then(
+  () => {
+    if (screenActive) showConnected();
+  },
+  (error: any) => {
+    if (error.code === WifiConnectionErrorCode.CONNECTION_CANCELLED) {
+      return; // The user backed out, no error toast needed
+    }
+    if (screenActive) showConnectionError(error); // Report real failures such as CONNECTION_FAILED
+  },
+);
+
+// When the user taps Cancel or leaves the screen:
+screenActive = false;
 await CapacitorWifi.cancelConnect();
-
-try {
-  await attempt;
-} catch (error: any) {
-  if (error.code === WifiConnectionErrorCode.CONNECTION_CANCELLED) {
-    // Back to the network list, no error toast needed
-  }
-}
+await attempt;
 ```
 
 The OS may keep its own consent dialog open, so `cancelConnect()` guarantees plugin state and promises, not system UI. See the [API reference](#cancelconnect) for details.

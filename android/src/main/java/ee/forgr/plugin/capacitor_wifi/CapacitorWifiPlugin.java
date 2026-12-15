@@ -464,12 +464,14 @@ public class CapacitorWifiPlugin extends Plugin {
 
         PluginCall pendingCall = null;
         final int cancelledGeneration;
+        final Runnable cancelledTimeout;
         synchronized (connectLock) {
             if (!ConnectPendingState.hasPendingConnect(activeConnectCall, connectCompleted)) {
                 call.resolve();
                 return;
             }
             cancelledGeneration = connectAttemptGeneration.current();
+            cancelledTimeout = connectTimeoutRunnable;
             pendingCall = activeConnectCall;
             activeConnectCall = null;
             connectCompleted = null;
@@ -482,7 +484,7 @@ public class CapacitorWifiPlugin extends Plugin {
 
         invalidateStaleConnectMonitoring();
         releaseCancelledAttemptRouting(cancelledGeneration);
-        clearConnectTimeout();
+        releaseConnectTimeout(cancelledTimeout);
 
         if (pendingCall != null) {
             rejectConnect(
@@ -625,8 +627,9 @@ public class CapacitorWifiPlugin extends Plugin {
                 registerLocalOnlyFailureListener(generation, specifier);
             }
 
+            ConnectivityManager.NetworkCallback attemptCallback;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                networkCallback = new ConnectNetworkCallback(
+                attemptCallback = new ConnectNetworkCallback(
                     generation,
                     ssid,
                     autoRouteTraffic,
@@ -634,10 +637,13 @@ public class CapacitorWifiPlugin extends Plugin {
                     ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
                 );
             } else {
-                networkCallback = new ConnectNetworkCallback(generation, ssid, autoRouteTraffic, localOnly);
+                attemptCallback = new ConnectNetworkCallback(generation, ssid, autoRouteTraffic, localOnly);
+            }
+            synchronized (connectLock) {
+                networkCallback = attemptCallback;
             }
 
-            connectivityManager.requestNetwork(request, networkCallback);
+            connectivityManager.requestNetwork(request, attemptCallback);
         } catch (SecurityException e) {
             completeConnectFailure(
                 generation,
@@ -1478,7 +1484,7 @@ public class CapacitorWifiPlugin extends Plugin {
         }
         removeLocalOnlyFailureListener();
 
-        connectTimeoutRunnable = () ->
+        Runnable timeoutRunnable = () ->
             completeConnectFailure(
                 generation,
                 "CONNECTION_TIMEOUT",
@@ -1488,7 +1494,10 @@ public class CapacitorWifiPlugin extends Plugin {
                 null,
                 true
             );
-        connectHandler.postDelayed(connectTimeoutRunnable, timeoutMs);
+        synchronized (connectLock) {
+            connectTimeoutRunnable = timeoutRunnable;
+        }
+        connectHandler.postDelayed(timeoutRunnable, timeoutMs);
         return generation;
     }
 
@@ -1621,6 +1630,8 @@ public class CapacitorWifiPlugin extends Plugin {
     private void completeConnectSuccess(int generation, @Nullable Network network, boolean keepCallbackOnSuccess) {
         PluginCall call;
         Boolean autoRouteTraffic;
+        // Capture this attempt's timeout while claiming it so cleanup never touches a newer attempt's timeout.
+        Runnable attemptTimeout;
         synchronized (connectLock) {
             if (!connectAttemptGeneration.isCurrent(generation)) {
                 return;
@@ -1630,12 +1641,13 @@ public class CapacitorWifiPlugin extends Plugin {
             }
             call = activeConnectCall;
             autoRouteTraffic = pendingAutoRouteTraffic;
+            attemptTimeout = connectTimeoutRunnable;
             activeConnectCall = null;
             pendingConnectSsid = null;
             pendingAutoRouteTraffic = null;
         }
 
-        clearConnectTimeout();
+        releaseConnectTimeout(attemptTimeout);
         clearSsidVerification();
         removeLocalOnlyFailureListener();
 
@@ -1679,6 +1691,10 @@ public class CapacitorWifiPlugin extends Plugin {
         boolean cleanupNetworkCallback
     ) {
         PluginCall call;
+        // Capture this attempt's timeout and NetworkCallback while claiming it. A connect() that starts
+        // after this lock is released installs its own resources, which this cleanup must not release.
+        Runnable attemptTimeout;
+        ConnectivityManager.NetworkCallback attemptCallback;
         synchronized (connectLock) {
             if (!connectAttemptGeneration.isCurrent(generation)) {
                 return;
@@ -1687,22 +1703,19 @@ public class CapacitorWifiPlugin extends Plugin {
                 return;
             }
             call = activeConnectCall;
+            attemptTimeout = connectTimeoutRunnable;
+            attemptCallback = networkCallback;
             activeConnectCall = null;
             pendingConnectSsid = null;
             pendingAutoRouteTraffic = null;
         }
 
-        clearConnectTimeout();
+        releaseConnectTimeout(attemptTimeout);
         clearSsidVerification();
         removeLocalOnlyFailureListener();
 
-        if (cleanupNetworkCallback && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                connectivityManager.unregisterNetworkCallback(networkCallback);
-            } catch (Exception ignored) {
-                // already unregistered
-            }
-            networkCallback = null;
+        if (cleanupNetworkCallback) {
+            releaseConnectNetworkCallback(attemptCallback);
         }
 
         if (call != null) {
@@ -1729,6 +1742,36 @@ public class CapacitorWifiPlugin extends Plugin {
             data.put("nativeMessage", nativeMessage);
         }
         call.reject(message, code, data);
+    }
+
+    /** Remove only the given attempt timeout; clear the shared field only if it still holds that timeout. */
+    private void releaseConnectTimeout(@Nullable Runnable timeout) {
+        if (timeout == null) {
+            return;
+        }
+        connectHandler.removeCallbacks(timeout);
+        synchronized (connectLock) {
+            if (connectTimeoutRunnable == timeout) {
+                connectTimeoutRunnable = null;
+            }
+        }
+    }
+
+    /** Unregister only the given attempt callback; clear the shared field only if it still holds that callback. */
+    private void releaseConnectNetworkCallback(@Nullable ConnectivityManager.NetworkCallback callback) {
+        if (callback == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return;
+        }
+        try {
+            connectivityManager.unregisterNetworkCallback(callback);
+        } catch (Exception ignored) {
+            // already unregistered
+        }
+        synchronized (connectLock) {
+            if (networkCallback == callback) {
+                networkCallback = null;
+            }
+        }
     }
 
     private void clearConnectTimeout() {
