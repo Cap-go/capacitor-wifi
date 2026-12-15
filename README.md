@@ -30,7 +30,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 
 ## Key features
 
-- **Connect**: `connect()`, `addNetwork()` and `disconnect()`. On iOS, pass `joinOnce: true` to `connect()` for temporary accessory Wi-Fi that clears when the app exits, sleeps, or remains in the background for more than 15 seconds.
+- **Connect**: `connect()`, `cancelConnect()`, `addNetwork()` and `disconnect()`. On iOS, pass `joinOnce: true` to `connect()` for temporary accessory Wi-Fi that clears when the app exits, sleeps, or remains in the background for more than 15 seconds.
 - **Current network**: `getSsid()`, `getIpAddress()` and `getWifiInfo()`.
 - **Scanning on Android**: `startScan()`, `getAvailableNetworks()`, `getRssi()` and the `networksScanned` event.
 - **Saved networks and sharing**: `isNetworkSaved()` and `shareNetwork()`.
@@ -48,6 +48,35 @@ A free and powerful WiFi management plugin with modern platform support:
 - **Cross-platform** - Consistent API across iOS and Android
 
 Perfect for IoT apps, network diagnostic tools, and smart home applications.
+
+## Cancel a pending connection with `cancelConnect()`
+
+Wi-Fi joins can hang: a system consent dialog waits for the user, a hotspot never answers, or the person taps the wrong network and wants another one now. `cancelConnect()` (since 9.2.0) gives your app a clean way out. It stops the pending `connect()`, rejects it once with the stable `CONNECTION_CANCELLED` error code, tears down timers, listeners and temporary routing, and clears plugin state so the next `connect()` can start right away, even to the same SSID. If you are already on a network, it stays connected.
+
+- **Retry without waiting**: skip `CONNECTION_IN_PROGRESS` on iOS and start a fresh attempt immediately.
+- **Network pickers**: switch from one SSID to another when the user changes their mind.
+- **Device onboarding**: let people back out of an IoT or smart home pairing flow with a Cancel button.
+- **Screen teardown**: cancel on page leave so a late result never touches stale UI.
+- **Safe to call anytime**: it resolves even when nothing is pending, so you never need to track state yourself.
+
+```typescript
+import { CapacitorWifi, WifiConnectionErrorCode } from '@capgo/capacitor-wifi';
+
+const attempt = CapacitorWifi.connect({ ssid: 'MyNetwork', password: 'password123' });
+
+// Later, when the user taps Cancel:
+await CapacitorWifi.cancelConnect();
+
+try {
+  await attempt;
+} catch (error: any) {
+  if (error.code === WifiConnectionErrorCode.CONNECTION_CANCELLED) {
+    // Back to the network list, no error toast needed
+  }
+}
+```
+
+The OS may keep its own consent dialog open, so `cancelConnect()` guarantees plugin state and promises, not system UI. See the [API reference](#cancelconnect) for details.
 
 ## Documentation
 
