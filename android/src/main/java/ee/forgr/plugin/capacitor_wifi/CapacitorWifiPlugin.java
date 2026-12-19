@@ -80,6 +80,8 @@ public class CapacitorWifiPlugin extends Plugin {
     private BroadcastReceiver scanResultsReceiver;
     private ConnectivityManager.NetworkCallback networkCallback;
     private Network boundNetwork; // Store the network we bound to for unbinding
+    // Connect attempt generation that installed boundNetwork (-1 when none), guarded by boundNetworkLock.
+    private int boundNetworkGeneration = -1;
     private final Object boundNetworkLock = new Object();
     private static final String ACTION_WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR = "android.settings.WIFI_DPP_CONFIGURATOR_QR_CODE_GENERATOR";
     private static final String EXTRA_WIFI_SECURITY = "wifi_security";
@@ -457,9 +459,50 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void cancelConnect(PluginCall call) {
+        localNetworkPermissionEpoch.incrementAndGet();
+
+        PluginCall pendingCall = null;
+        final int cancelledGeneration;
+        final Runnable cancelledTimeout;
+        synchronized (connectLock) {
+            if (!ConnectPendingState.hasPendingConnect(activeConnectCall, connectCompleted)) {
+                call.resolve();
+                return;
+            }
+            cancelledGeneration = connectAttemptGeneration.current();
+            cancelledTimeout = connectTimeoutRunnable;
+            pendingCall = activeConnectCall;
+            activeConnectCall = null;
+            connectCompleted = null;
+            pendingConnectSsid = null;
+            pendingAutoRouteTraffic = null;
+            if (pendingCall != null && pendingCall.getCallbackId() != null) {
+                localNetworkPermissionEpochByCallId.remove(pendingCall.getCallbackId());
+            }
+        }
+
+        invalidateStaleConnectMonitoring();
+        releaseCancelledAttemptRouting(cancelledGeneration);
+        releaseConnectTimeout(cancelledTimeout);
+
+        if (pendingCall != null) {
+            rejectConnect(
+                pendingCall,
+                ConnectPendingState.CONNECTION_CANCELLED_CODE,
+                "Wi-Fi connection attempt was cancelled.",
+                "request",
+                null,
+                null
+            );
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
     public void connect(PluginCall call) {
         synchronized (connectLock) {
-            if (activeConnectCall != null && connectCompleted != null && !connectCompleted.get()) {
+            if (ConnectPendingState.hasPendingConnect(activeConnectCall, connectCompleted)) {
                 rejectConnect(
                     call,
                     "CONNECTION_IN_PROGRESS",
@@ -584,8 +627,9 @@ public class CapacitorWifiPlugin extends Plugin {
                 registerLocalOnlyFailureListener(generation, specifier);
             }
 
+            ConnectivityManager.NetworkCallback attemptCallback;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                networkCallback = new ConnectNetworkCallback(
+                attemptCallback = new ConnectNetworkCallback(
                     generation,
                     ssid,
                     autoRouteTraffic,
@@ -593,10 +637,13 @@ public class CapacitorWifiPlugin extends Plugin {
                     ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
                 );
             } else {
-                networkCallback = new ConnectNetworkCallback(generation, ssid, autoRouteTraffic, localOnly);
+                attemptCallback = new ConnectNetworkCallback(generation, ssid, autoRouteTraffic, localOnly);
+            }
+            synchronized (connectLock) {
+                networkCallback = attemptCallback;
             }
 
-            connectivityManager.requestNetwork(request, networkCallback);
+            connectivityManager.requestNetwork(request, attemptCallback);
         } catch (SecurityException e) {
             completeConnectFailure(
                 generation,
@@ -773,6 +820,7 @@ public class CapacitorWifiPlugin extends Plugin {
                 if (boundNetwork != null) {
                     connectivityManager.bindProcessToNetwork(null);
                     boundNetwork = null;
+                    boundNetworkGeneration = -1;
                     android.util.Log.d("CapacitorWifi", "Unbound process from network");
                 }
             }
@@ -1206,10 +1254,35 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void connectCallback(PluginCall call) {
+        if (call == null) {
+            // The saved call was released while the dialog was open: nobody to resume.
+            return;
+        }
+        // Permission results arrive on the main thread while connect() and cancelConnect() run on the plugin
+        // task queue. Resume on that queue so the reservation check cannot interleave with them.
+        getBridge().execute(() -> resumeLegacyConnectAfterLocationPermission(call));
+    }
+
+    private void resumeLegacyConnectAfterLocationPermission(PluginCall call) {
+        // A cancelled or superseded connect() may still have a queued location launch: only the call that
+        // still owns the active reservation may resume or clear it.
+        if (!ownsActiveConnectReservation(call)) {
+            return;
+        }
         if (getPermissionState("location") == PermissionState.GRANTED) {
             connectLegacy(call);
         } else {
             rejectConnectAndClear(call, "PERMISSION_DENIED", "Location permission is required.", "permission");
+        }
+    }
+
+    private boolean ownsActiveConnectReservation(PluginCall call) {
+        synchronized (connectLock) {
+            return ConnectPendingState.ownsReservation(
+                call.getCallbackId(),
+                activeConnectCall != null ? activeConnectCall.getCallbackId() : null,
+                connectCompleted
+            );
         }
     }
 
@@ -1230,12 +1303,7 @@ public class CapacitorWifiPlugin extends Plugin {
             permissionEpoch = localNetworkPermissionEpochByCallId.remove(call.getCallbackId());
             // disconnect() may have settled this call and a newer connect() may hold the slot now:
             // only the call that still owns the active reservation may resume or clear it.
-            ownsReservation =
-                activeConnectCall != null &&
-                call.getCallbackId() != null &&
-                call.getCallbackId().equals(activeConnectCall.getCallbackId()) &&
-                connectCompleted != null &&
-                !connectCompleted.get();
+            ownsReservation = ownsActiveConnectReservation(call);
         }
         if (permissionEpoch == null || permissionEpoch != localNetworkPermissionEpoch.get() || !ownsReservation) {
             return;
@@ -1306,6 +1374,19 @@ public class CapacitorWifiPlugin extends Plugin {
                 // Callback not registered
             }
             networkCallback = null;
+        }
+    }
+
+    // Runs after the attempt generation was invalidated, and onAvailable() re-checks the generation under
+    // boundNetworkLock before binding, so a cancelled attempt can never bind after this returns.
+    private void releaseCancelledAttemptRouting(int cancelledGeneration) {
+        synchronized (boundNetworkLock) {
+            if (ConnectPendingState.shouldReleaseBindingOnCancel(boundNetwork != null, boundNetworkGeneration, cancelledGeneration)) {
+                connectivityManager.bindProcessToNetwork(null);
+                boundNetwork = null;
+                boundNetworkGeneration = -1;
+                android.util.Log.d("CapacitorWifi", "Unbound process from network after cancelConnect");
+            }
         }
     }
 
@@ -1403,7 +1484,7 @@ public class CapacitorWifiPlugin extends Plugin {
         }
         removeLocalOnlyFailureListener();
 
-        connectTimeoutRunnable = () ->
+        Runnable timeoutRunnable = () ->
             completeConnectFailure(
                 generation,
                 "CONNECTION_TIMEOUT",
@@ -1413,7 +1494,10 @@ public class CapacitorWifiPlugin extends Plugin {
                 null,
                 true
             );
-        connectHandler.postDelayed(connectTimeoutRunnable, timeoutMs);
+        synchronized (connectLock) {
+            connectTimeoutRunnable = timeoutRunnable;
+        }
+        connectHandler.postDelayed(timeoutRunnable, timeoutMs);
         return generation;
     }
 
@@ -1546,6 +1630,8 @@ public class CapacitorWifiPlugin extends Plugin {
     private void completeConnectSuccess(int generation, @Nullable Network network, boolean keepCallbackOnSuccess) {
         PluginCall call;
         Boolean autoRouteTraffic;
+        // Capture this attempt's timeout while claiming it so cleanup never touches a newer attempt's timeout.
+        Runnable attemptTimeout;
         synchronized (connectLock) {
             if (!connectAttemptGeneration.isCurrent(generation)) {
                 return;
@@ -1555,12 +1641,13 @@ public class CapacitorWifiPlugin extends Plugin {
             }
             call = activeConnectCall;
             autoRouteTraffic = pendingAutoRouteTraffic;
+            attemptTimeout = connectTimeoutRunnable;
             activeConnectCall = null;
             pendingConnectSsid = null;
             pendingAutoRouteTraffic = null;
         }
 
-        clearConnectTimeout();
+        releaseConnectTimeout(attemptTimeout);
         clearSsidVerification();
         removeLocalOnlyFailureListener();
 
@@ -1576,6 +1663,7 @@ public class CapacitorWifiPlugin extends Plugin {
                         boolean bound = connectivityManager.bindProcessToNetwork(activeNetwork);
                         if (bound) {
                             boundNetwork = activeNetwork;
+                            boundNetworkGeneration = generation;
                         }
                     }
                 }
@@ -1603,6 +1691,10 @@ public class CapacitorWifiPlugin extends Plugin {
         boolean cleanupNetworkCallback
     ) {
         PluginCall call;
+        // Capture this attempt's timeout and NetworkCallback while claiming it. A connect() that starts
+        // after this lock is released installs its own resources, which this cleanup must not release.
+        Runnable attemptTimeout;
+        ConnectivityManager.NetworkCallback attemptCallback;
         synchronized (connectLock) {
             if (!connectAttemptGeneration.isCurrent(generation)) {
                 return;
@@ -1611,22 +1703,19 @@ public class CapacitorWifiPlugin extends Plugin {
                 return;
             }
             call = activeConnectCall;
+            attemptTimeout = connectTimeoutRunnable;
+            attemptCallback = networkCallback;
             activeConnectCall = null;
             pendingConnectSsid = null;
             pendingAutoRouteTraffic = null;
         }
 
-        clearConnectTimeout();
+        releaseConnectTimeout(attemptTimeout);
         clearSsidVerification();
         removeLocalOnlyFailureListener();
 
-        if (cleanupNetworkCallback && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                connectivityManager.unregisterNetworkCallback(networkCallback);
-            } catch (Exception ignored) {
-                // already unregistered
-            }
-            networkCallback = null;
+        if (cleanupNetworkCallback) {
+            releaseConnectNetworkCallback(attemptCallback);
         }
 
         if (call != null) {
@@ -1653,6 +1742,36 @@ public class CapacitorWifiPlugin extends Plugin {
             data.put("nativeMessage", nativeMessage);
         }
         call.reject(message, code, data);
+    }
+
+    /** Remove only the given attempt timeout; clear the shared field only if it still holds that timeout. */
+    private void releaseConnectTimeout(@Nullable Runnable timeout) {
+        if (timeout == null) {
+            return;
+        }
+        connectHandler.removeCallbacks(timeout);
+        synchronized (connectLock) {
+            if (connectTimeoutRunnable == timeout) {
+                connectTimeoutRunnable = null;
+            }
+        }
+    }
+
+    /** Unregister only the given attempt callback; clear the shared field only if it still holds that callback. */
+    private void releaseConnectNetworkCallback(@Nullable ConnectivityManager.NetworkCallback callback) {
+        if (callback == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return;
+        }
+        try {
+            connectivityManager.unregisterNetworkCallback(callback);
+        } catch (Exception ignored) {
+            // already unregistered
+        }
+        synchronized (connectLock) {
+            if (networkCallback == callback) {
+                networkCallback = null;
+            }
+        }
     }
 
     private void clearConnectTimeout() {
@@ -1749,13 +1868,20 @@ public class CapacitorWifiPlugin extends Plugin {
             if (autoRouteTraffic != null && autoRouteTraffic) {
                 try {
                     synchronized (boundNetworkLock) {
+                        // cancelConnect() invalidates the generation before it takes this lock, so re-check here.
+                        if (!isCurrentConnectAttempt(generation)) {
+                            return;
+                        }
                         if (boundNetwork != null) {
                             connectivityManager.bindProcessToNetwork(null);
+                            boundNetwork = null;
+                            boundNetworkGeneration = -1;
                         }
 
                         boolean bound = connectivityManager.bindProcessToNetwork(network);
                         if (bound) {
                             boundNetwork = network;
+                            boundNetworkGeneration = generation;
                         }
                     }
                 } catch (Exception e) {

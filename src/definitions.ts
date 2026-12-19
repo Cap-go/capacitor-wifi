@@ -76,6 +76,38 @@ export interface CapacitorWifiPlugin {
   connect(options: ConnectOptions): Promise<void>;
 
   /**
+   * Cancel a pending {@link connect} call without disconnecting an established network.
+   *
+   * If a connection attempt is still in progress, the pending `connect()` rejects once with
+   * {@link WifiConnectionErrorCode.CONNECTION_CANCELLED}. Timers, SSID verification, network
+   * requests, listeners, and temporary routing owned by that attempt are torn down. Pending plugin
+   * state is cleared before this method resolves so another `connect()` (including to the same
+   * SSID) can start immediately.
+   *
+   * If no attempt is pending or it already completed, this resolves without changing the current
+   * Wi-Fi association. Repeated calls are safe.
+   *
+   * The OS may keep a system consent dialog open or finish work already started; this API only
+   * guarantees plugin state and promises.
+   *
+   * @returns Promise that resolves when cancellation is applied (or when there was nothing to cancel)
+   * @since 9.2.0
+   * @example
+   * ```typescript
+   * const connectPromise = CapacitorWifi.connect({ ssid: 'MyNetwork', password: 'password123' });
+   * await CapacitorWifi.cancelConnect();
+   * try {
+   *   await connectPromise;
+   * } catch (error: any) {
+   *   if (error.code === WifiConnectionErrorCode.CONNECTION_CANCELLED) {
+   *     // User chose another network
+   *   }
+   * }
+   * ```
+   */
+  cancelConnect(): Promise<void>;
+
+  /**
    * Disconnect from the current Wi-Fi network.
    * On iOS, only disconnects from networks that were added via this plugin.
    *
@@ -527,6 +559,13 @@ export enum WifiConnectionErrorCode {
    * @since 8.5.0
    */
   CONNECTION_IN_PROGRESS = 'CONNECTION_IN_PROGRESS',
+
+  /**
+   * The app cancelled the connection attempt via {@link CapacitorWifiPlugin.cancelConnect}.
+   *
+   * @since 9.2.0
+   */
+  CONNECTION_CANCELLED = 'CONNECTION_CANCELLED',
 
   /**
    * An unexpected plugin or native error occurred.

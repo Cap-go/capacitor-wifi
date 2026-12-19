@@ -11,6 +11,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "addNetwork", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "cancelConnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disconnect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getAvailableNetworks", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getIpAddress", returnType: CAPPluginReturnPromise),
@@ -32,6 +33,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     private let connectLock = NSLock()
     private var connectInProgress = false
     private var connectGeneration = 0
+    private var activeConnectCall: CAPPluginCall?
     private let defaultConnectTimeoutMs: Double = 30000
     private let ssidVerifyPollSeconds: TimeInterval = 0.5
 
@@ -85,6 +87,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         connectInProgress = true
         connectGeneration += 1
         let generation = connectGeneration
+        activeConnectCall = call
         connectLock.unlock()
 
         guard let ssid = call.getString("ssid"), !ssid.isEmpty else {
@@ -165,7 +168,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 }
 
                 let mapped = self.mapHotspotConfigurationError(error)
-                self.finishConnectAttempt(generation)
+                guard self.finishConnectAttempt(generation) else { return }
                 self.rejectConnect(
                     call,
                     code: mapped.code,
@@ -180,6 +183,31 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
 
             self.verifyConnectedSsid(ssid, generation: generation, deadline: deadline, call: call)
         }
+    }
+
+    @objc func cancelConnect(_ call: CAPPluginCall) {
+        connectLock.lock()
+        let hadPending = connectInProgress
+        let pendingCall = activeConnectCall
+        if hadPending {
+            connectGeneration += 1
+            connectInProgress = false
+            activeConnectCall = nil
+        }
+        connectLock.unlock()
+
+        if hadPending, let pendingCall = pendingCall {
+            rejectConnect(
+                pendingCall,
+                code: "CONNECTION_CANCELLED",
+                message: "Wi-Fi connection attempt was cancelled.",
+                stage: "request",
+                nativeCode: nil,
+                nativeMessage: nil,
+                error: nil
+            )
+        }
+        call.resolve()
     }
 
     @objc func disconnect(_ call: CAPPluginCall) {
@@ -438,12 +466,42 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         return nil
     }
 
-    private func finishConnectAttempt(_ generation: Int) {
+    /// Atomically claims the active attempt. Returns true only for the caller that ends the attempt, so a
+    /// terminal result is delivered at most once and never after cancelConnect() claimed it.
+    @discardableResult
+    private func finishConnectAttempt(_ generation: Int) -> Bool {
         connectLock.lock()
-        if connectGeneration == generation {
-            connectInProgress = false
+        defer { connectLock.unlock() }
+        guard connectGeneration == generation, connectInProgress else {
+            return false
         }
+        connectInProgress = false
+        activeConnectCall = nil
+        return true
+    }
+
+    internal func testing_finishConnectAttempt(_ generation: Int) -> Bool {
+        return finishConnectAttempt(generation)
+    }
+
+    internal func testing_setPendingConnect(_ call: CAPPluginCall) {
+        connectLock.lock()
+        connectInProgress = true
+        connectGeneration += 1
+        activeConnectCall = call
         connectLock.unlock()
+    }
+
+    internal var testing_isConnectInProgress: Bool {
+        connectLock.lock()
+        defer { connectLock.unlock() }
+        return connectInProgress
+    }
+
+    internal var testing_connectGeneration: Int {
+        connectLock.lock()
+        defer { connectLock.unlock() }
+        return connectGeneration
     }
 
     private func isCurrentConnectAttempt(_ generation: Int) -> Bool {
@@ -460,7 +518,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 guard self.isCurrentConnectAttempt(generation) else { return }
 
                 if Date() > deadline {
-                    self.finishConnectAttempt(generation)
+                    guard self.finishConnectAttempt(generation) else { return }
                     self.rejectConnect(
                         call,
                         code: "CONNECTION_TIMEOUT",
@@ -474,7 +532,7 @@ public class CapacitorWifiPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 }
 
                 if let current = await self.fetchCurrentNetwork()?.ssid, current == expectedSsid {
-                    self.finishConnectAttempt(generation)
+                    guard self.finishConnectAttempt(generation) else { return }
                     call.resolve()
                     return
                 }
