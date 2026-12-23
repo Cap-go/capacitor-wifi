@@ -254,31 +254,27 @@ jobs:
           xcrun simctl boot "$UDID" 2>/dev/null || true
           bash ./scripts/wait-ios-simulator-boot.sh "$UDID" 90 &
           echo $! > "${RUNNER_TEMP}/ios-boot-wait.pid"
-      - name: Cache Maestro CLI
-        uses: actions/cache@v6
-        id: maestro-cache
-        with:
-          path: |
-            ~/.maestro/bin
-            ~/.maestro/lib
-          key: maestro-cli-2.12.1-${{ runner.os }}-binlib
       - name: Download iOS Maestro app artifact
         uses: actions/download-artifact@v4
         with:
           name: ios-maestro-example-app
           path: ios-maestro-app
-      - name: Ensure Maestro CLI is on PATH
+      - name: Install Maestro CLI (pinned)
+        id: maestro_cli
         run: |
           set -euo pipefail
-          export PATH="$HOME/.maestro/bin:$PATH"
-          if maestro --version >/dev/null 2>&1; then
-            echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
-            exit 0
-          fi
+          maestro_install_start=$SECONDS
           export MAESTRO_VERSION=2.12.1
           curl -fsSL "https://get.maestro.mobile.dev" | bash
-          maestro --version >/dev/null
+          maestro_lib="$HOME/.maestro/lib"
+          rm -f "$maestro_lib"/skiko-awt-runtime-linux-*.jar \
+                "$maestro_lib"/skiko-awt-runtime-windows-*.jar
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.maestro/bin:$PATH"
+          maestro --version
+          du -sh "$HOME/.maestro/bin" "$HOME/.maestro/lib"
+          echo "maestro_install_seconds=$((SECONDS - maestro_install_start))" >> "$GITHUB_OUTPUT"
+          echo "maestro_lib_bytes=$(du -sk "$HOME/.maestro/lib" | awk '{print $1 * 1024}')" >> "$GITHUB_OUTPUT"
       - name: Install iOS example app on simulator
         env:
           IOS_MAESTRO_APP_DIR: ios-maestro-app
@@ -291,13 +287,85 @@ jobs:
           export PATH="$HOME/.maestro/bin:$PATH"
           maestro --version >/dev/null
       - name: Run Maestro local network flows (iOS)
+        env:
+          MAESTRO_DRIVER_STARTUP_WAIT_SEC: '200'
+          MAESTRO_IOS_DEBUG_DIR: ${{ github.workspace }}/maestro-artifacts/local-network-ios/ios-local-network-debug
         run: |
+          set -euo pipefail
           export MAESTRO_SKIP_IOS_BOOT_WAIT=1
           export MAESTRO_DRIVER_STARTUP_TIMEOUT=180000
           export MAESTRO_CLI_NO_ANALYTICS=1
           export MAESTRO_DISABLE_UPDATE_CHECK=1
           export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
-          bash ./scripts/run-local-network-maestro.sh ios
+          OUT="$GITHUB_WORKSPACE/maestro-artifacts/local-network-ios"
+          LOG="$OUT/ios-local-network.log"
+          DEBUG_DIR="${MAESTRO_IOS_DEBUG_DIR}"
+          WAIT_SEC="${MAESTRO_DRIVER_STARTUP_WAIT_SEC}"
+          maestro_flow_log_bytes() {
+            if [ -f "$LOG" ]; then
+              wc -c <"$LOG" | tr -d ' \n'
+            else
+              echo 0
+            fi
+          }
+          maestro_debug_bytes() {
+            if [ ! -d "$DEBUG_DIR" ]; then
+              echo 0
+              return
+            fi
+            find "$DEBUG_DIR" -type f -exec stat -f %z {} + 2>/dev/null | awk '{s+=$1} END {print s+0}'
+          }
+          maestro_stall_diagnostics() {
+            echo "--- xcrun simctl list devices booted ---"
+            xcrun simctl list devices booted || true
+            echo "--- xcrun simctl bootstatus ${MAESTRO_DEVICE} (non-blocking) ---"
+            xcrun simctl bootstatus "${MAESTRO_DEVICE}" 2>&1 || true
+            if [ -d "$DEBUG_DIR" ]; then
+              echo "--- tail Maestro debug output under ${DEBUG_DIR} ---"
+              find "$DEBUG_DIR" -type f -print0 2>/dev/null | xargs -0 -I{} sh -c 'echo "== {} =="; tail -n 40 "{}"' || true
+            fi
+            if [ -f "$LOG" ]; then
+              echo "--- tail flow log ---"
+              tail -n 60 "$LOG" || true
+            fi
+          }
+          stop_maestro_runner() {
+            local pid=$1
+            [ -z "$pid" ] && return 0
+            pkill -TERM -P "$pid" 2>/dev/null || true
+            kill -TERM "$pid" 2>/dev/null || true
+            for _ in 1 2 3 4 5; do
+              kill -0 "$pid" 2>/dev/null || return 0
+              sleep 1
+            done
+            pkill -KILL -P "$pid" 2>/dev/null || true
+            kill -KILL "$pid" 2>/dev/null || true
+          }
+          mkdir -p "$OUT" "$DEBUG_DIR"
+          baseline_log=$(maestro_flow_log_bytes)
+          baseline_debug=$(maestro_debug_bytes)
+          last_activity=$SECONDS
+          set -m
+          bash ./scripts/run-local-network-maestro.sh ios &
+          maestro_pid=$!
+          while kill -0 "$maestro_pid" 2>/dev/null; do
+            log_now=$(maestro_flow_log_bytes)
+            debug_now=$(maestro_debug_bytes)
+            if [ "$log_now" -gt "$baseline_log" ] || [ "$debug_now" -gt "$baseline_debug" ]; then
+              last_activity=$SECONDS
+              baseline_log=$log_now
+              baseline_debug=$debug_now
+            fi
+            if [ $((SECONDS - last_activity)) -ge "$WAIT_SEC" ]; then
+              echo "Maestro driver did not start within ${WAIT_SEC}s (no new log activity)"
+              maestro_stall_diagnostics
+              stop_maestro_runner "$maestro_pid"
+              wait "$maestro_pid" 2>/dev/null || true
+              exit 1
+            fi
+            sleep 3
+          done
+          wait "$maestro_pid"
       - name: Upload Maestro artifacts
         if: always()
         uses: actions/upload-artifact@v4
