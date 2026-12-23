@@ -289,6 +289,7 @@ jobs:
       - name: Run Maestro local network flows (iOS)
         env:
           MAESTRO_DRIVER_STARTUP_WAIT_SEC: '200'
+          MAESTRO_IOS_DEBUG_DIR: ${{ github.workspace }}/maestro-artifacts/local-network-ios/ios-local-network-debug
         run: |
           set -euo pipefail
           export MAESTRO_SKIP_IOS_BOOT_WAIT=1
@@ -298,43 +299,67 @@ jobs:
           export MAESTRO_DEVICE="${IOS_SIMULATOR_UDID:-booted}"
           OUT="$GITHUB_WORKSPACE/maestro-artifacts/local-network-ios"
           LOG="$OUT/ios-local-network.log"
+          DEBUG_DIR="${MAESTRO_IOS_DEBUG_DIR}"
           WAIT_SEC="${MAESTRO_DRIVER_STARTUP_WAIT_SEC}"
+          maestro_flow_log_bytes() {
+            if [ -f "$LOG" ]; then
+              wc -c <"$LOG" | tr -d ' \n'
+            else
+              echo 0
+            fi
+          }
+          maestro_debug_bytes() {
+            if [ ! -d "$DEBUG_DIR" ]; then
+              echo 0
+              return
+            fi
+            find "$DEBUG_DIR" -type f -exec stat -f %z {} + 2>/dev/null | awk '{s+=$1} END {print s+0}'
+          }
           maestro_stall_diagnostics() {
             echo "--- xcrun simctl list devices booted ---"
             xcrun simctl list devices booted || true
-            echo "--- xcrun simctl bootstatus ${MAESTRO_DEVICE} ---"
-            xcrun simctl bootstatus "${MAESTRO_DEVICE}" -b 2>&1 || true
-            if [ -d "$HOME/.maestro/logs" ]; then
-              echo "--- tail Maestro logs under ~/.maestro/logs ---"
-              find "$HOME/.maestro/logs" -type f -print0 2>/dev/null | xargs -0 -I{} sh -c 'echo "== {} =="; tail -n 40 "{}"' || true
+            echo "--- xcrun simctl bootstatus ${MAESTRO_DEVICE} (non-blocking) ---"
+            xcrun simctl bootstatus "${MAESTRO_DEVICE}" 2>&1 || true
+            if [ -d "$DEBUG_DIR" ]; then
+              echo "--- tail Maestro debug output under ${DEBUG_DIR} ---"
+              find "$DEBUG_DIR" -type f -print0 2>/dev/null | xargs -0 -I{} sh -c 'echo "== {} =="; tail -n 40 "{}"' || true
             fi
             if [ -f "$LOG" ]; then
               echo "--- tail flow log ---"
               tail -n 60 "$LOG" || true
             fi
           }
-          maestro_has_progress() {
-            if [ -s "$LOG" ]; then
-              return 0
-            fi
-            if [ -d "$HOME/.maestro/logs" ]; then
-              find "$HOME/.maestro/logs" -type f -size +0c -mmin -15 2>/dev/null | grep -q .
-              return $?
-            fi
-            return 1
+          stop_maestro_runner() {
+            local pid=$1
+            [ -z "$pid" ] && return 0
+            pkill -TERM -P "$pid" 2>/dev/null || true
+            kill -TERM "$pid" 2>/dev/null || true
+            for _ in 1 2 3 4 5; do
+              kill -0 "$pid" 2>/dev/null || return 0
+              sleep 1
+            done
+            pkill -KILL -P "$pid" 2>/dev/null || true
+            kill -KILL "$pid" 2>/dev/null || true
           }
-          mkdir -p "$OUT"
+          mkdir -p "$OUT" "$DEBUG_DIR"
+          baseline_log=$(maestro_flow_log_bytes)
+          baseline_debug=$(maestro_debug_bytes)
+          last_activity=$SECONDS
+          set -m
           bash ./scripts/run-local-network-maestro.sh ios &
           maestro_pid=$!
-          stall_deadline=$((SECONDS + WAIT_SEC))
           while kill -0 "$maestro_pid" 2>/dev/null; do
-            if maestro_has_progress; then
-              break
+            log_now=$(maestro_flow_log_bytes)
+            debug_now=$(maestro_debug_bytes)
+            if [ "$log_now" -gt "$baseline_log" ] || [ "$debug_now" -gt "$baseline_debug" ]; then
+              last_activity=$SECONDS
+              baseline_log=$log_now
+              baseline_debug=$debug_now
             fi
-            if [ "$SECONDS" -ge "$stall_deadline" ]; then
-              echo "Maestro driver did not start within ${WAIT_SEC}s (no Maestro log output yet)"
+            if [ $((SECONDS - last_activity)) -ge "$WAIT_SEC" ]; then
+              echo "Maestro driver did not start within ${WAIT_SEC}s (no new log activity)"
               maestro_stall_diagnostics
-              kill "$maestro_pid" 2>/dev/null || true
+              stop_maestro_runner "$maestro_pid"
               wait "$maestro_pid" 2>/dev/null || true
               exit 1
             fi

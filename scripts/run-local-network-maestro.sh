@@ -24,6 +24,9 @@ maestro_test_args() {
   fi
   if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     MAESTRO_TEST_ARGS+=(--debug-output "$out/$name-debug")
+  elif [ -n "${MAESTRO_IOS_DEBUG_DIR:-}" ]; then
+    mkdir -p "$MAESTRO_IOS_DEBUG_DIR"
+    MAESTRO_TEST_ARGS+=(--debug-output "$MAESTRO_IOS_DEBUG_DIR")
   fi
 }
 
@@ -97,7 +100,9 @@ case "$platform" in
         "${MAESTRO_TEST_ARGS[@]}")
       if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
         "${mcmd[@]}" 2>&1 | tee "$out/$name.log"
-        return "${PIPESTATUS[0]}"
+        local m_status=${PIPESTATUS[0]} t_status=${PIPESTATUS[1]}
+        [ "$m_status" -ne 0 ] && return "$m_status"
+        return "$t_status"
       fi
       "${mcmd[@]}" >"$out/$name.log" 2>&1
     }
