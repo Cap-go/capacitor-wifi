@@ -24,6 +24,9 @@ maestro_test_args() {
   fi
   if [ "${GITHUB_ACTIONS:-}" != "true" ]; then
     MAESTRO_TEST_ARGS+=(--debug-output "$out/$name-debug")
+  elif [ -n "${MAESTRO_IOS_DEBUG_DIR:-}" ]; then
+    mkdir -p "$MAESTRO_IOS_DEBUG_DIR"
+    MAESTRO_TEST_ARGS+=(--debug-output "$MAESTRO_IOS_DEBUG_DIR")
   fi
 }
 
@@ -88,11 +91,20 @@ case "$platform" in
     name="ios-local-network"
     maestro_test_args "$name"
     run_ios_flows() {
-      cd "$out" &&
-        maestro ${MAESTRO_DEVICE:+--device "$MAESTRO_DEVICE"} test \
-          "$root/.maestro/ios-local-network-grant.yaml" \
-          "$root/.maestro/ios-local-network-deny.yaml" \
-          "${MAESTRO_TEST_ARGS[@]}" >"$out/$name.log" 2>&1
+      cd "$out" || return 1
+      local -a mcmd=(maestro)
+      [ -n "${MAESTRO_DEVICE:-}" ] && mcmd+=(--device "$MAESTRO_DEVICE")
+      mcmd+=(test
+        "$root/.maestro/ios-local-network-grant.yaml"
+        "$root/.maestro/ios-local-network-deny.yaml"
+        "${MAESTRO_TEST_ARGS[@]}")
+      if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+        "${mcmd[@]}" 2>&1 | tee "$out/$name.log"
+        local m_status=${PIPESTATUS[0]} t_status=${PIPESTATUS[1]}
+        [ "$m_status" -ne 0 ] && return "$m_status"
+        return "$t_status"
+      fi
+      "${mcmd[@]}" >"$out/$name.log" 2>&1
     }
     if run_ios_flows; then
       echo "PASS $name"
