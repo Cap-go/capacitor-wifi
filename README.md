@@ -30,7 +30,7 @@ We build, improve and fix our plugins with heavy use of AI, so issues usually ge
 
 ## Key features
 
-- **Connect**: `connect()`, `addNetwork()` and `disconnect()`. On iOS, pass `joinOnce: true` to `connect()` for temporary accessory Wi-Fi that clears when the app exits, sleeps, or remains in the background for more than 15 seconds.
+- **Connect**: `connect()`, `cancelConnect()`, `addNetwork()` and `disconnect()`. On iOS, pass `joinOnce: true` to `connect()` for temporary accessory Wi-Fi that clears when the app exits, sleeps, or remains in the background for more than 15 seconds.
 - **Current network**: `getSsid()`, `getIpAddress()` and `getWifiInfo()`.
 - **Scanning on Android**: `startScan()`, `getAvailableNetworks()`, `getRssi()` and the `networksScanned` event.
 - **Saved networks and sharing**: `isNetworkSaved()` and `shareNetwork()`.
@@ -48,6 +48,42 @@ A free and powerful WiFi management plugin with modern platform support:
 - **Cross-platform** - Consistent API across iOS and Android
 
 Perfect for IoT apps, network diagnostic tools, and smart home applications.
+
+## Cancel a pending connection with `cancelConnect()`
+
+Wi-Fi joins can hang: a system consent dialog waits for the user, a hotspot never answers, or the person taps the wrong network and wants another one now. `cancelConnect()` (since 9.2.0) gives your app a clean way out. It stops the pending `connect()`, rejects it once with the stable `CONNECTION_CANCELLED` error code, tears down timers, listeners and temporary routing, and clears plugin state so the next `connect()` can start right away, even to the same SSID. If you are already on a network, it stays connected.
+
+- **Retry without waiting**: skip `CONNECTION_IN_PROGRESS` on iOS and start a fresh attempt immediately.
+- **Network pickers**: switch from one SSID to another when the user changes their mind.
+- **Device onboarding**: let people back out of an IoT or smart home pairing flow with a Cancel button.
+- **Screen teardown**: cancel on page leave to stop a pending attempt. If `connect()` already finished, there is nothing left to cancel, so keep a teardown guard (like `screenActive` below) in your result handlers.
+- **Safe to call anytime**: it resolves even when nothing is pending, so you never need to track state yourself.
+
+```typescript
+import { CapacitorWifi, WifiConnectionErrorCode } from '@capgo/capacitor-wifi';
+
+let screenActive = true;
+
+// Attach both handlers when the attempt starts, so an early failure is never unhandled.
+const attempt = CapacitorWifi.connect({ ssid: 'MyNetwork', password: wifiPassword }).then(
+  () => {
+    if (screenActive) showConnected();
+  },
+  (error: any) => {
+    if (error.code === WifiConnectionErrorCode.CONNECTION_CANCELLED) {
+      return; // The user backed out, no error toast needed
+    }
+    if (screenActive) showConnectionError(error); // Report real failures such as CONNECTION_FAILED
+  },
+);
+
+// When the user taps Cancel or leaves the screen:
+screenActive = false;
+await CapacitorWifi.cancelConnect();
+await attempt;
+```
+
+The OS may keep its own consent dialog open, so `cancelConnect()` guarantees plugin state and promises, not system UI. See the [API reference](#cancelconnect) for details.
 
 ## Documentation
 
@@ -124,6 +160,7 @@ Android 17 (API 37) blocks local network traffic (for example a WebView talking 
 
 * [`addNetwork(...)`](#addnetwork)
 * [`connect(...)`](#connect)
+* [`cancelConnect()`](#cancelconnect)
 * [`disconnect(...)`](#disconnect)
 * [`getAvailableNetworks()`](#getavailablenetworks)
 * [`getIpAddress()`](#getipaddress)
@@ -197,6 +234,31 @@ otherwise the plugin returns `CONNECTION_FAILED`.
 | **`options`** | <code><a href="#connectoptions">ConnectOptions</a></code> | - Connection options |
 
 **Since:** 7.0.0
+
+--------------------
+
+
+### cancelConnect()
+
+```typescript
+cancelConnect() => Promise<void>
+```
+
+Cancel a pending {@link connect} call without disconnecting an established network.
+
+If a connection attempt is still in progress, the pending `connect()` rejects once with
+{@link WifiConnectionErrorCode.CONNECTION_CANCELLED}. Timers, SSID verification, network
+requests, listeners, and temporary routing owned by that attempt are torn down. Pending plugin
+state is cleared before this method resolves so another `connect()` (including to the same
+SSID) can start immediately.
+
+If no attempt is pending or it already completed, this resolves without changing the current
+Wi-Fi association. Repeated calls are safe.
+
+The OS may keep a system consent dialog open or finish work already started; this API only
+guarantees plugin state and promises.
+
+**Since:** 9.2.0
 
 --------------------
 

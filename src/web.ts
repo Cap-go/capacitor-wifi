@@ -28,6 +28,10 @@ export class CapacitorWifiWeb extends WebPlugin implements CapacitorWifiPlugin {
     throw this.unimplemented('Not implemented on web.');
   }
 
+  async cancelConnect(): Promise<void> {
+    throw this.unimplemented('Not implemented on web.');
+  }
+
   async disconnect(_options?: DisconnectOptions): Promise<void> {
     throw this.unimplemented('Not implemented on web.');
   }
