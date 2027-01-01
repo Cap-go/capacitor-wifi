@@ -130,7 +130,12 @@ final class PluginProcessNetworkBinding {
             boundNetwork = null;
             return false;
         }
-        boolean cleared = connectivityManager.bindProcessToNetwork(null);
+        boolean cleared;
+        try {
+            cleared = connectivityManager.bindProcessToNetwork(null);
+        } catch (RuntimeException e) {
+            cleared = false;
+        }
         if (!cleared) {
             Object stillBound = connectivityManager.getBoundNetworkForProcess();
             if (stillBound != null && boundNetwork.equals(stillBound)) {

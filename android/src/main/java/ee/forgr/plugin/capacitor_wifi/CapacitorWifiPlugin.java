@@ -524,6 +524,10 @@ public class CapacitorWifiPlugin extends Plugin {
         }
 
         final int generation = beginConnectAttempt(call, ssid, autoRouteTraffic, timeoutMs);
+        if (generation == NO_CONNECT_ATTEMPT) {
+            // The reservation was released (disconnect/destroy) while validating: do not start Wi-Fi work.
+            return;
+        }
 
         try {
             // Drop any previous local-only callback so a new request can take over.
@@ -645,6 +649,10 @@ public class CapacitorWifiPlugin extends Plugin {
         String password = call.getString("password");
 
         final int generation = beginConnectAttempt(call, ssid, autoRouteTraffic, timeoutMs);
+        if (generation == NO_CONNECT_ATTEMPT) {
+            // The reservation was released (disconnect/destroy) while validating: do not start Wi-Fi work.
+            return;
+        }
 
         try {
             WifiConfiguration wifiConfig = new WifiConfiguration();
@@ -1311,16 +1319,30 @@ public class CapacitorWifiPlugin extends Plugin {
     @Nullable
     @SuppressWarnings("deprecation") // getAllNetworks(): only used on the legacy (pre-Q) connect path
     private Network findConnectedWifiNetwork() {
-        Network active = connectivityManager.getActiveNetwork();
-        if (isWifiNetwork(active)) {
-            return active;
-        }
-        for (Network candidate : connectivityManager.getAllNetworks()) {
-            if (isWifiNetwork(candidate)) {
-                return candidate;
+        try {
+            Network active = connectivityManager.getActiveNetwork();
+            if (isWifiNetwork(active)) {
+                return active;
             }
+            for (Network candidate : connectivityManager.getAllNetworks()) {
+                if (isWifiNetwork(candidate)) {
+                    return candidate;
+                }
+            }
+        } catch (RuntimeException e) {
+            // e.g. SecurityException without ACCESS_NETWORK_STATE: treat as no routable Wi-Fi network.
+            android.util.Log.w("CapacitorWifi", "Failed to look up Wi-Fi network: " + e.getMessage());
         }
         return null;
+    }
+
+    private boolean isNetworkStillPresent(@NonNull Network network) {
+        try {
+            return connectivityManager.getNetworkCapabilities(network) != null;
+        } catch (RuntimeException e) {
+            android.util.Log.w("CapacitorWifi", "Failed to read network capabilities: " + e.getMessage());
+            return false;
+        }
     }
 
     private boolean isWifiNetwork(@Nullable Network network) {
@@ -1559,9 +1581,15 @@ public class CapacitorWifiPlugin extends Plugin {
         return false;
     }
 
+    private static final int NO_CONNECT_ATTEMPT = Integer.MIN_VALUE;
+
+    /** Starts an attempt only if {@code call} still owns the connect reservation; else returns {@link #NO_CONNECT_ATTEMPT}. */
     private int beginConnectAttempt(PluginCall call, String ssid, Boolean autoRouteTraffic, int timeoutMs) {
         final int generation;
         synchronized (connectLock) {
+            if (activeConnectCall != call) {
+                return NO_CONNECT_ATTEMPT;
+            }
             generation = connectAttemptGeneration.beginAttempt();
             activeConnectCall = call;
             if (connectCompleted == null) {
@@ -1842,7 +1870,7 @@ public class CapacitorWifiPlugin extends Plugin {
                     settleConnectSuccessCall(generation, call);
                     return;
                 }
-                if (connectivityManager.getNetworkCapabilities(activeNetwork) == null) {
+                if (!isNetworkStillPresent(activeNetwork)) {
                     processNetworkBinding.unbindIfMatches(connectivityManager, activeNetwork);
                     unregisterLegacyBoundNetworkLossCallback();
                     if (call != null) {
