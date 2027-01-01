@@ -1402,8 +1402,15 @@ public class CapacitorWifiPlugin extends Plugin {
                 processNetworkBinding.unbindIfMatches(connectivityManager, network);
                 try {
                     connectivityManager.unregisterNetworkCallback(this);
-                } catch (Exception ignored) {
+                } catch (IllegalArgumentException alreadyUnregistered) {
                     // already unregistered
+                } catch (RuntimeException e) {
+                    // Genuine release failure: keep the handle so disconnect()/destroy can retry.
+                    synchronized (legacyBoundNetworkLossCallbackLock) {
+                        if (legacyProcessBindLossCallback == null) {
+                            legacyProcessBindLossCallback = this;
+                        }
+                    }
                 }
             }
         };
