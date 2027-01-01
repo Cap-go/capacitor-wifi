@@ -3,9 +3,8 @@ package ee.forgr.plugin.capacitor_wifi;
 import androidx.annotation.Nullable;
 
 /**
- * Removes pending connect {@link android.os.Handler} callbacks without tying tests to Android stubs.
+ * Removes pending connect {@link android.os.Handler} callbacks (including on plugin destroy) without tying tests to Android stubs.
  */
-/** Connect {@link android.os.Handler} runnables torn down on plugin destroy. */
 final class ConnectHandlerTasks {
 
     interface CallbackRemover {
