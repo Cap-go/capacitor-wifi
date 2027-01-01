@@ -167,6 +167,27 @@ public class PluginProcessNetworkBindingTest {
         assertNull(connectivityManager.processBound);
     }
 
+    @Test
+    public void bind_skipsNativeWriteWhenOwnerRetired() {
+        String appNetwork = "app-net";
+        connectivityManager.setProcessBound(appNetwork);
+
+        assertEquals(PluginProcessNetworkBinding.BindResult.NOT_CURRENT, binding.bind(connectivityManager, "stale-net", () -> false));
+
+        assertEquals(appNetwork, connectivityManager.processBound);
+        assertNull(binding.getBoundNetwork());
+        assertEquals(0, connectivityManager.unbindCalls);
+    }
+
+    @Test
+    public void retire_serializesWithBindOwnershipCheck() {
+        final boolean[] current = { true };
+        binding.retire(() -> current[0] = false);
+
+        assertEquals(PluginProcessNetworkBinding.BindResult.NOT_CURRENT, binding.bind(connectivityManager, "net-13", () -> current[0]));
+        assertNull(connectivityManager.processBound);
+    }
+
     private static final class RecordingConnectivity implements PluginProcessNetworkBinding.ConnectivityBindingGateway {
 
         @Nullable

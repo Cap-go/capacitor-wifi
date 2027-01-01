@@ -1163,11 +1163,23 @@ public class CapacitorWifiPlugin extends Plugin {
     }
 
     private void connectCallback(PluginCall call) {
-        if (getPermissionState("location") == PermissionState.GRANTED) {
-            connectLegacy(call);
-        } else {
-            rejectConnectAndClear(call, "PERMISSION_DENIED", "Location permission is required.", "permission");
+        if (call == null) {
+            return;
         }
+        // Permission results arrive on the main thread; resume on the plugin task queue (like the modern
+        // path) so this cannot interleave with disconnect(), and only if this call still owns the slot.
+        getBridge().execute(() -> {
+            synchronized (connectLock) {
+                if (activeConnectCall != call) {
+                    return;
+                }
+            }
+            if (getPermissionState("location") == PermissionState.GRANTED) {
+                connectLegacy(call);
+            } else {
+                rejectConnectAndClear(call, "PERMISSION_DENIED", "Location permission is required.", "permission");
+            }
+        });
     }
 
     private void connectModernAfterLocalNetworkCallback(PluginCall call) {
@@ -1387,7 +1399,7 @@ public class CapacitorWifiPlugin extends Plugin {
         // Invalidate before unbinding: callbacks re-check the generation after binding, so either
         // they observe the retirement and unbind themselves, or their bind lands before this unbind.
         synchronized (connectLock) {
-            connectAttemptGeneration.invalidateMonitoring();
+            processNetworkBinding.retire(connectAttemptGeneration::invalidateMonitoring);
         }
         processNetworkBinding.unbindIfMatches(connectivityManager, null);
         unregisterLegacyBoundNetworkLossCallback();
@@ -1726,10 +1738,16 @@ public class CapacitorWifiPlugin extends Plugin {
         // Legacy path: bind after SSID confirmation when requested.
         if (!keepCallbackOnSuccess && autoRouteTraffic != null && autoRouteTraffic) {
             Network activeNetwork = network != null ? network : findConnectedWifiNetwork();
-            if (
-                activeNetwork == null ||
-                processNetworkBinding.bind(connectivityManager, activeNetwork) != PluginProcessNetworkBinding.BindResult.SUCCESS
-            ) {
+            PluginProcessNetworkBinding.BindResult legacyBindResult = activeNetwork == null
+                ? PluginProcessNetworkBinding.BindResult.RETURNED_FALSE
+                : processNetworkBinding.bind(connectivityManager, activeNetwork, () -> connectAttemptGeneration.isCurrent(generation));
+            if (legacyBindResult == PluginProcessNetworkBinding.BindResult.NOT_CURRENT) {
+                // Retired (disconnect/replacement) before binding: nothing was bound; settle as superseded.
+                unregisterLegacyBoundNetworkLossCallback();
+                settleConnectSuccessCall(generation, call);
+                return;
+            }
+            if (legacyBindResult != PluginProcessNetworkBinding.BindResult.SUCCESS) {
                 processNetworkBinding.unbindIfMatches(connectivityManager, null);
                 if (!keepCallbackOnSuccess && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     try {
@@ -1852,29 +1870,36 @@ public class CapacitorWifiPlugin extends Plugin {
             }
             call = activeConnectCall;
             // Terminal failure: retire this attempt so in-flight callbacks cannot rebind afterwards.
-            connectAttemptGeneration.invalidateMonitoring();
+            processNetworkBinding.retire(connectAttemptGeneration::invalidateMonitoring);
         }
 
         // Keep the reservation until this attempt's shared resources are cleaned up, so a new
         // connect() cannot install timers/callbacks that this cleanup would then tear down.
-        clearConnectTimeout();
-        clearSsidVerification();
-        removeLocalOnlyFailureListener();
-        processNetworkBinding.unbindIfMatches(connectivityManager, null);
-        unregisterLegacyBoundNetworkLossCallback();
-
-        if (cleanupNetworkCallback && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        try {
+            clearConnectTimeout();
+            clearSsidVerification();
+            removeLocalOnlyFailureListener();
             try {
-                connectivityManager.unregisterNetworkCallback(networkCallback);
-            } catch (Exception ignored) {
-                // already unregistered
+                processNetworkBinding.unbindIfMatches(connectivityManager, null);
+            } catch (RuntimeException e) {
+                android.util.Log.w("CapacitorWifi", "Failed to unbind process network: " + e.getMessage());
             }
-            networkCallback = null;
-        }
+            unregisterLegacyBoundNetworkLossCallback();
 
-        if (call != null) {
-            releaseConnectReservation(call);
-            rejectConnect(call, code, message, stage, nativeCode, nativeMessage);
+            if (cleanupNetworkCallback && networkCallback != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    connectivityManager.unregisterNetworkCallback(networkCallback);
+                } catch (Exception ignored) {
+                    // already unregistered
+                }
+                networkCallback = null;
+            }
+        } finally {
+            // Always settle and release, even if native cleanup throws, so the slot cannot stay occupied.
+            if (call != null) {
+                releaseConnectReservation(call);
+                rejectConnect(call, code, message, stage, nativeCode, nativeMessage);
+            }
         }
     }
 
@@ -1985,7 +2010,13 @@ public class CapacitorWifiPlugin extends Plugin {
             }
 
             if (autoRouteTraffic != null && autoRouteTraffic) {
-                if (processNetworkBinding.bind(connectivityManager, network) != PluginProcessNetworkBinding.BindResult.SUCCESS) {
+                PluginProcessNetworkBinding.BindResult bindResult = processNetworkBinding.bind(connectivityManager, network, () ->
+                    isCurrentConnectAttempt(generation)
+                );
+                if (bindResult == PluginProcessNetworkBinding.BindResult.NOT_CURRENT) {
+                    return;
+                }
+                if (bindResult != PluginProcessNetworkBinding.BindResult.SUCCESS) {
                     completeConnectFailure(
                         generation,
                         "PROCESS_NETWORK_BIND_FAILED",

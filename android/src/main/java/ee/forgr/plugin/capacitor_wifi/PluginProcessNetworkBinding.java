@@ -19,7 +19,13 @@ final class PluginProcessNetworkBinding {
     enum BindResult {
         SUCCESS,
         RETURNED_FALSE,
-        THREW
+        THREW,
+        /** The owning connect attempt was retired before the native bind; nothing was written. */
+        NOT_CURRENT
+    }
+
+    interface OwnerCheck {
+        boolean isCurrent();
     }
 
     @Nullable
@@ -49,7 +55,18 @@ final class PluginProcessNetworkBinding {
     }
 
     BindResult bind(ConnectivityBindingGateway connectivityManager, Object network) {
+        return bind(connectivityManager, network, null);
+    }
+
+    /**
+     * Binds only while {@code owner} is still current. Retirement must go through {@link #retire(Runnable)}
+     * so the ownership check and the native bind cannot interleave with teardown.
+     */
+    BindResult bind(ConnectivityBindingGateway connectivityManager, Object network, @Nullable OwnerCheck owner) {
         synchronized (lock) {
+            if (owner != null && !owner.isCurrent()) {
+                return BindResult.NOT_CURRENT;
+            }
             try {
                 unbindIfMatchesLocked(connectivityManager, null);
                 boolean bound = connectivityManager.bindProcessToNetwork(network);
@@ -74,8 +91,15 @@ final class PluginProcessNetworkBinding {
         }
     }
 
-    BindResult bind(ConnectivityManager connectivityManager, Network network) {
-        return bind(asGateway(connectivityManager), network);
+    BindResult bind(ConnectivityManager connectivityManager, Network network, @Nullable OwnerCheck owner) {
+        return bind(asGateway(connectivityManager), network, owner);
+    }
+
+    /** Runs a retirement step (e.g. generation invalidation) serialized with {@link #bind}. */
+    void retire(Runnable retirement) {
+        synchronized (lock) {
+            retirement.run();
+        }
     }
 
     /**
