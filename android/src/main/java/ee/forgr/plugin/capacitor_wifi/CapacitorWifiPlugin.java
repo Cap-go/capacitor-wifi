@@ -566,8 +566,9 @@ public class CapacitorWifiPlugin extends Plugin {
                 registerLocalOnlyFailureListener(generation, specifier);
             }
 
+            final ConnectNetworkCallback attemptCallback;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                networkCallback = new ConnectNetworkCallback(
+                attemptCallback = new ConnectNetworkCallback(
                     generation,
                     ssid,
                     autoRouteTraffic,
@@ -575,10 +576,23 @@ public class CapacitorWifiPlugin extends Plugin {
                     ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
                 );
             } else {
-                networkCallback = new ConnectNetworkCallback(generation, ssid, autoRouteTraffic, localOnly);
+                attemptCallback = new ConnectNetworkCallback(generation, ssid, autoRouteTraffic, localOnly);
             }
+            networkCallback = attemptCallback;
 
-            connectivityManager.requestNetwork(request, networkCallback);
+            connectivityManager.requestNetwork(request, attemptCallback);
+            if (!isCurrentConnectAttempt(generation)) {
+                // Timed out / torn down while setting up: drop this attempt's request so it cannot linger.
+                try {
+                    connectivityManager.unregisterNetworkCallback(attemptCallback);
+                } catch (Exception ignored) {
+                    // already unregistered
+                }
+                if (networkCallback == attemptCallback) {
+                    networkCallback = null;
+                }
+                removeLocalOnlyFailureListener();
+            }
         } catch (SecurityException e) {
             completeConnectFailure(
                 generation,
@@ -1602,7 +1616,10 @@ public class CapacitorWifiPlugin extends Plugin {
                     }
                 }
 
-                if (ssidMatches(expectedSsid, network, generation)) {
+                // Modern path: never report success for a network that was lost after onAvailable;
+                // keep polling until a fresh onAvailable or the timeout settles the attempt.
+                boolean requestedNetworkLive = !keepCallbackOnSuccess || isModernConnectNetworkAvailable(generation, network);
+                if (requestedNetworkLive && ssidMatches(expectedSsid, network, generation)) {
                     completeConnectSuccess(generation, network, keepCallbackOnSuccess);
                     return;
                 }
