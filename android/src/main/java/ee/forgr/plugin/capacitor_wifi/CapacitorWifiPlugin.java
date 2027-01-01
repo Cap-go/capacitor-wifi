@@ -1357,19 +1357,30 @@ public class CapacitorWifiPlugin extends Plugin {
         return capabilities != null && capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
     }
 
-    private void unregisterLegacyBoundNetworkLossCallback() {
+    /** @return a genuine release failure (callback kept so a later teardown can retry), or null. */
+    @Nullable
+    private RuntimeException unregisterLegacyBoundNetworkLossCallback() {
         ConnectivityManager.NetworkCallback callback;
         synchronized (legacyBoundNetworkLossCallbackLock) {
             callback = legacyProcessBindLossCallback;
             legacyProcessBindLossCallback = null;
         }
-        if (callback != null) {
-            try {
-                connectivityManager.unregisterNetworkCallback(callback);
-            } catch (Exception ignored) {
-                // already unregistered
-            }
+        if (callback == null) {
+            return null;
         }
+        try {
+            connectivityManager.unregisterNetworkCallback(callback);
+        } catch (IllegalArgumentException alreadyUnregistered) {
+            // already unregistered
+        } catch (RuntimeException e) {
+            synchronized (legacyBoundNetworkLossCallbackLock) {
+                if (legacyProcessBindLossCallback == null) {
+                    legacyProcessBindLossCallback = callback;
+                }
+            }
+            return e;
+        }
+        return null;
     }
 
     private boolean registerLegacyBoundNetworkLossCallback(int generation, @NonNull final Network boundNetwork) {
@@ -1444,7 +1455,7 @@ public class CapacitorWifiPlugin extends Plugin {
             processNetworkBinding.retire(connectAttemptGeneration::invalidateMonitoring);
         }
         processNetworkBinding.unbindIfMatches(connectivityManager, null);
-        unregisterLegacyBoundNetworkLossCallback();
+        RuntimeException legacyReleaseFailure = unregisterLegacyBoundNetworkLossCallback();
         clearSsidVerification();
         synchronized (ssidCaptureLock) {
             networkCallbackCapturedSsidGeneration = -1;
@@ -1455,7 +1466,8 @@ public class CapacitorWifiPlugin extends Plugin {
             modernConnectNetwork = null;
         }
         removeLocalOnlyFailureListener();
-        return releaseConnectNetworkCallback();
+        RuntimeException releaseFailure = releaseConnectNetworkCallback();
+        return releaseFailure != null ? releaseFailure : legacyReleaseFailure;
     }
 
     /**
