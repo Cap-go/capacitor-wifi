@@ -426,6 +426,7 @@ export interface ConnectOptions {
    * Whether to automatically route app traffic through the connected Wi-Fi network (Android only)
    * When enabled, it binds the app process to the connected network using ConnectivityManager.bindProcessToNetwork()
    * This is useful for connecting to local/device-hosted APs (e.g., ESP32, IoT devices) that don't have internet access.
+   * When the bound network is lost, the plugin unbinds the process so traffic can fall back to another network.
    * When the app targets API 37+ and runs on an Android 17 (API 37)+ device, also requires the `localNetwork` permission for LAN HTTP/WebSocket traffic.
    *
    * @since 7.0.0
@@ -529,6 +530,13 @@ export enum WifiConnectionErrorCode {
   CONNECTION_IN_PROGRESS = 'CONNECTION_IN_PROGRESS',
 
   /**
+   * Android could not bind the app process to the connected Wi-Fi network (`autoRouteTraffic: true`).
+   *
+   * @since 9.2.0
+   */
+  PROCESS_NETWORK_BIND_FAILED = 'PROCESS_NETWORK_BIND_FAILED',
+
+  /**
    * An unexpected plugin or native error occurred.
    *
    * @since 8.5.0
@@ -583,7 +591,8 @@ export interface WifiConnectionErrorData {
     | 'association'
     | 'authentication'
     | 'ipProvisioning'
-    | 'verification';
+    | 'verification'
+    | 'routing';
 }
 
 /**
