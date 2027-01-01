@@ -137,12 +137,43 @@ public class PluginProcessNetworkBindingTest {
         assertEquals(second, connectivityManager.processBound);
     }
 
+    @Test
+    public void unbindIfMatches_keepsOwnershipWhenNativeUnbindFails() {
+        String pluginNetwork = "net-11";
+        binding.bind(connectivityManager, pluginNetwork);
+        connectivityManager.unbindSucceeds = false;
+
+        assertFalse(binding.unbindIfMatches(connectivityManager, null));
+        assertEquals(pluginNetwork, binding.getBoundNetwork());
+        assertEquals(pluginNetwork, connectivityManager.processBound);
+
+        connectivityManager.unbindSucceeds = true;
+        assertTrue(binding.unbindIfMatches(connectivityManager, null));
+        assertNull(binding.getBoundNetwork());
+        assertNull(connectivityManager.processBound);
+    }
+
+    @Test
+    public void bind_keepsOwnershipWhenRollbackUnbindFails() {
+        String pluginNetwork = "net-12";
+        connectivityManager.throwAfterInstallingBind = true;
+        connectivityManager.unbindSucceeds = false;
+
+        assertEquals(PluginProcessNetworkBinding.BindResult.THREW, binding.bind(connectivityManager, pluginNetwork));
+        assertEquals(pluginNetwork, binding.getBoundNetwork());
+
+        connectivityManager.unbindSucceeds = true;
+        assertTrue(binding.unbindIfMatches(connectivityManager, null));
+        assertNull(connectivityManager.processBound);
+    }
+
     private static final class RecordingConnectivity implements PluginProcessNetworkBinding.ConnectivityBindingGateway {
 
         @Nullable
         Object processBound;
 
         boolean bindSucceeds = true;
+        boolean unbindSucceeds = true;
         boolean throwOnBind = false;
         boolean throwAfterInstallingBind = false;
         int unbindCalls = 0;
@@ -162,6 +193,9 @@ public class PluginProcessNetworkBindingTest {
             }
             if (network == null) {
                 unbindCalls++;
+                if (!unbindSucceeds) {
+                    return false;
+                }
                 processBound = null;
                 return true;
             }

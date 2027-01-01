@@ -61,13 +61,13 @@ final class PluginProcessNetworkBinding {
             } catch (RuntimeException e) {
                 Object processBound = connectivityManager.getBoundNetworkForProcess();
                 if (network != null && processBound != null && network.equals(processBound)) {
+                    // The native bind landed before throwing: own it, then try to roll it back.
                     boundNetwork = network;
                     try {
-                        connectivityManager.bindProcessToNetwork(null);
+                        unbindIfMatchesLocked(connectivityManager, network);
                     } catch (RuntimeException ignored) {
-                        // rollback failed; drop tracked ownership without clearing an unrelated binding
+                        // rollback failed; keep ownership so a later unbind can retry
                     }
-                    boundNetwork = null;
                 }
                 return BindResult.THREW;
             }
@@ -106,7 +106,14 @@ final class PluginProcessNetworkBinding {
             boundNetwork = null;
             return false;
         }
-        connectivityManager.bindProcessToNetwork(null);
+        boolean cleared = connectivityManager.bindProcessToNetwork(null);
+        if (!cleared) {
+            Object stillBound = connectivityManager.getBoundNetworkForProcess();
+            if (stillBound != null && boundNetwork.equals(stillBound)) {
+                // Keep ownership so a later disconnect/onLost can retry the unbind.
+                return false;
+            }
+        }
         boundNetwork = null;
         return true;
     }
