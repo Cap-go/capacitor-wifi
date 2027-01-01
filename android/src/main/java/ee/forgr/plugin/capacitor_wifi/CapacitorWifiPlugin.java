@@ -759,11 +759,15 @@ public class CapacitorWifiPlugin extends Plugin {
             );
 
             // Retire the attempt first so in-flight callbacks cannot rebind after teardown.
-            invalidateStaleConnectMonitoring();
-            android.util.Log.d("CapacitorWifi", "Released plugin process network binding");
+            RuntimeException releaseFailure = invalidateStaleConnectMonitoring();
 
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 wifiManager.disconnect();
+            }
+            if (releaseFailure != null) {
+                // Other cleanup is done; the callback is kept so calling disconnect() again can retry.
+                call.reject("Failed to disconnect: " + releaseFailure.getMessage(), releaseFailure);
+                return;
             }
             call.resolve();
         } catch (Exception e) {
@@ -1431,7 +1435,9 @@ public class CapacitorWifiPlugin extends Plugin {
         return true;
     }
 
-    private void invalidateStaleConnectMonitoring() {
+    /** @return a genuine NetworkCallback release failure (callback kept for retry), or null. */
+    @Nullable
+    private RuntimeException invalidateStaleConnectMonitoring() {
         // Invalidate before unbinding: callbacks re-check the generation after binding, so either
         // they observe the retirement and unbind themselves, or their bind lands before this unbind.
         synchronized (connectLock) {
@@ -1449,14 +1455,27 @@ public class CapacitorWifiPlugin extends Plugin {
             modernConnectNetwork = null;
         }
         removeLocalOnlyFailureListener();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && networkCallback != null) {
-            try {
-                connectivityManager.unregisterNetworkCallback(networkCallback);
-            } catch (Exception ignored) {
-                // already unregistered
-            }
-            networkCallback = null;
+        return releaseConnectNetworkCallback();
+    }
+
+    /**
+     * Unregisters the connect NetworkCallback. "Not registered" is treated as success; a genuine release
+     * failure keeps the callback so a later disconnect() can retry, and is returned to the caller.
+     */
+    @Nullable
+    private RuntimeException releaseConnectNetworkCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || networkCallback == null) {
+            return null;
         }
+        try {
+            connectivityManager.unregisterNetworkCallback(networkCallback);
+        } catch (IllegalArgumentException alreadyUnregistered) {
+            // already unregistered
+        } catch (RuntimeException e) {
+            return e;
+        }
+        networkCallback = null;
+        return null;
     }
 
     private void clearConnectReservation() {
